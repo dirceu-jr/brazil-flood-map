@@ -14,6 +14,7 @@ from typing import Any
 from urllib.parse import quote, urlencode
 
 ANA_BASE = "https://www.ana.gov.br/hidrowebservice/EstacoesTelemetricas"
+USER_AGENT = "BrazilFloodMap/0.2 (+https://igapo.tech/)"
 
 
 def parse_float(val: Any) -> float | None:
@@ -329,27 +330,37 @@ async def authenticate_ana(
     pwd = (senha or "").strip()
 
     if ident and pwd:
-        resp = await fetch(
-            f"{ANA_BASE}/OAUth/v1",
-            headers={
-                "Identificador": ident,
-                "Senha": pwd,
-                "Accept": "application/json",
-            },
-        )
-        if resp.status != 200:
-            raise PermissionError(f"ANA OAuth failed with HTTP {resp.status}")
-        payload = json.loads(await resp.text())
-        items = payload.get("items") or {}
-        tok = (
-            items.get("tokenautenticacao")
-            if isinstance(items, dict)
-            else (items[0].get("tokenautenticacao") if isinstance(items, list) and items else None)
-        )
-        tok = _strip_bearer(str(tok or ""))
-        if not tok:
-            raise PermissionError("ANA OAuth response did not include tokenautenticacao")
-        return tok, "oauth"
+        oauth_headers = {
+            "Identificador": ident,
+            "Senha": pwd,
+            "Accept": "application/json",
+            "User-Agent": USER_AGENT,
+        }
+        last_status = None
+        for attempt in range(3):
+            resp = await fetch(f"{ANA_BASE}/OAUth/v1", headers=oauth_headers)
+            if resp.status == 200:
+                payload = json.loads(await resp.text())
+                items = payload.get("items") or {}
+                tok = (
+                    items.get("tokenautenticacao")
+                    if isinstance(items, dict)
+                    else (
+                        items[0].get("tokenautenticacao")
+                        if isinstance(items, list) and items
+                        else None
+                    )
+                )
+                tok = _strip_bearer(str(tok or ""))
+                if not tok:
+                    raise PermissionError("ANA OAuth response did not include tokenautenticacao")
+                return tok, "oauth"
+            last_status = resp.status
+            if resp.status in (502, 503, 504) and attempt < 2:
+                await asyncio.sleep(1.5 * (attempt + 1))
+                continue
+            break
+        raise PermissionError(f"ANA OAuth failed with HTTP {last_status}")
 
     tok = _strip_bearer(fallback_token)
     if tok:
@@ -427,7 +438,11 @@ async def refresh_live_snapshot(
         normalized_mode = "all"
         target_ids = all_ids
 
-    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/json",
+        "User-Agent": USER_AGENT,
+    }
     batches = [target_ids[i : i + 10] for i in range(0, len(target_ids), 10)]
 
     # Workers allow up to 6 simultaneous outbound connections per invocation

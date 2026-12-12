@@ -18,6 +18,7 @@ import aiohttp
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "public" / "data"
 ANA_BASE = "https://www.ana.gov.br/hidrowebservice/EstacoesTelemetricas"
+USER_AGENT = "BrazilFloodMap/0.2 (+https://igapo.tech/)"
 
 UFS = [
     "AC", "AL", "AM", "AP", "BA", "CE", "DF", "ES", "GO",
@@ -311,7 +312,11 @@ async def run_live_fetch(
     metadata = json.loads(meta_path.read_text(encoding="utf-8"))
     all_ids = sorted(metadata.keys())
     camels_set = set(all_ids)
-    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/json",
+        "User-Agent": USER_AGENT,
+    }
 
     snap_path = DATA_DIR / "live_snapshot.json"
     prev_live_ids: set[str] = set()
