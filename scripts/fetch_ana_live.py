@@ -396,18 +396,35 @@ async def run_live_fetch(
     return snapshot
 
 
+def load_ana_token() -> str:
+    """Load ANA HidroWebService JWT token from ANA_TOKEN env var or .env file."""
+    env_tok = os.environ.get("ANA_TOKEN", "").strip()
+    if env_tok:
+        return env_tok
+    env_file = ROOT / ".env"
+    if env_file.exists():
+        for raw_line in env_file.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[len("export "):].strip()
+            if "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            if key.strip() == "ANA_TOKEN":
+                val = value.strip()
+                if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+                    val = val[1:-1].strip()
+                if val:
+                    return val
+    return ""
+
+
 def main() -> None:
-    token = os.environ.get("ANA_TOKEN", "").strip()
+    token = load_ana_token()
     if not token:
-        # Read default token from README.md if present
-        readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        for line in readme.splitlines():
-            line = line.strip()
-            if line.startswith("eyJ") and line.count(".") == 2:
-                token = line
-                break
-    if not token:
-        print("Error: set ANA_TOKEN env var", file=sys.stderr)
+        print("Error: set ANA_TOKEN environment variable or add ANA_TOKEN to .env", file=sys.stderr)
         sys.exit(1)
 
     skip_inv = "--skip-inventory" in sys.argv

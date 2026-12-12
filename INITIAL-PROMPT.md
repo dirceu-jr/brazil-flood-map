@@ -61,7 +61,7 @@ https://www.ana.gov.br/hidrowebservice/swagger-ui/index.html#/
 
 ### Token
 
-eyJhbGciOiJIUzUxMiJ9.eyJleHAiOjE3OTcwMzE5MzcsImlhdCI6MTc5NzAyODMzN30.tBBN9mzxb4FDLYHAO5eQlBLPjQ923XdJI-pDrmejCH4EQKwEvn2cw3XaPomzDwPlUSPD9ZLnK8-Sqs4Bw8KwxA
+`<set via ANA_TOKEN environment variable or .env file>`
 
 --
 

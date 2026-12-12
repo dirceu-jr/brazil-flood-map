@@ -27,7 +27,13 @@ DATA_DIR = ROOT / "data"
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from fetch_ana_live import ANA_BASE, fetch_telemetric_batch, run_live_fetch, summarize_station_series
+from fetch_ana_live import (
+    ANA_BASE,
+    fetch_telemetric_batch,
+    load_ana_token,
+    run_live_fetch,
+    summarize_station_series,
+)
 from hand_engine import compute_catchment_hand
 
 # --- In-memory state ---
@@ -38,16 +44,7 @@ _ACTIVE_TOKEN: str = ""
 
 
 def load_default_token() -> str:
-    env_tok = os.environ.get("ANA_TOKEN", "").strip()
-    if env_tok:
-        return env_tok
-    readme = ROOT / "README.md"
-    if readme.exists():
-        for line in readme.read_text(encoding="utf-8").splitlines():
-            s = line.strip()
-            if s.startswith("eyJ") and s.count(".") == 2:
-                return s
-    return ""
+    return load_ana_token()
 
 
 def parse_jwt_expiry(token: str) -> dict[str, Any]:
