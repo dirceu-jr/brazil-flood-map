@@ -7,7 +7,7 @@ Interactive flood monitoring and inundation mapping web application for Brazil, 
 - **Nationwide Catchment Overview (897 Basins):** Browse, search (by river, municipality, state/UF, or ANA station code), and filter CAMELS-BR catchments by live flood severity (`Severe`, `Flood`, `Attention`, `Normal`, `Offline`).
 - **Automated ANA Telemetry via Cron Trigger:** A scheduled Worker (`*/30 * * * *`) authenticates automatically with ANA OAuth using Worker Secrets, polls active telemetric gauges (`HidroinfoanaSerieTelemetricaAdotada/v2`), classifies flood severity, and persists the latest snapshot to **Cloudflare R2** (`live/snapshot.json`). Manual UI refresh/token controls have been removed so credentials never touch the browser.
 - **Edge Static Assets (`public/`):** Frontend files (`index.html`, `style.css`, `script.js`, `i18n.js`) and baseline CAMELS-BR GeoJSON/metadata are served directly from Cloudflare's edge CDN with zero Worker invocations.
-- **Cloudflare-Ready 30 m DEM / HAND Engine:** Pure `NumPy` + `SciPy` + `Pillow` (no `GDAL`, `rasterio`, `geopandas`, or `shapely`) operating on pre-exported per-catchment GeoJSON boundaries (`public/data/boundaries/`), fetching AWS Open Data Terrarium tiles and caching both tiles and computed HAND grids in **R2**.
+- **Cloudflare-Ready 30 m DEM / HAND Engine:** Pure `NumPy` + `Pillow` (no `SciPy`, `GDAL`, `rasterio`, `geopandas`, or `shapely`) operating on pre-exported per-catchment GeoJSON boundaries (`public/data/boundaries/`), fetching AWS Open Data Terrarium tiles and caching both tiles and computed HAND grids in **R2**.
 - **Interactive Valley Cross-Section (A–A′) & Stage Simulator:** Drag endpoints **A** and **A′** on the Leaflet map to slice terrain and water depth across any valley, and drag the HAND water-level slider to simulate inundation extent (`km²` and `%`).
 - **Bilingual Interface:** Built-in `pt-BR` (default) and `en` language toggle (`public/i18n.js`).
 
@@ -16,7 +16,7 @@ Interactive flood monitoring and inundation mapping web application for Brazil, 
 ```text
 brazil-flood-map/
 ├── wrangler.jsonc              # Cloudflare Workers config (Python runtime, Assets, R2, Cron, Observability)
-├── pyproject.toml              # Python Worker dependencies (numpy, scipy, pillow, workers-py)
+├── pyproject.toml              # Python Worker dependencies (numpy, pillow, workers-py)
 ├── .dev.vars.example           # Local Worker secret template (ANA_IDENTIFICADOR, ANA_SENHA)
 ├── src/
 │   ├── entry.py                # WorkerEntrypoint: HTTP API (`fetch`) + ANA Cron Trigger (`scheduled`)
@@ -86,7 +86,7 @@ uv run pywrangler deploy
 
 > **Workers Free vs. Paid Tier Notes:**
 > - **Cron subrequests:** The default `ANA_REFRESH_MODE = "telemetric"` makes ~42 outbound requests (1 OAuth + ~41 telemetry batches), fitting within even the 50-subrequest Free tier limit.
-> - **DEM/HAND CPU time:** Serving cached HAND JSONs from R2 uses minimal CPU and works on any plan. On-demand HAND computation (NumPy/SciPy D8 + Priority-Flood on a cache miss) benefits from a Workers Paid plan; if deploying on the Free tier, you can precompute HAND files locally with `scripts/precompute_hand.py` and upload them to R2 under `cache/hand/`.
+> - **DEM/HAND CPU time:** Serving cached HAND JSONs from R2 uses minimal CPU and works on any plan. On-demand HAND computation (NumPy D8 + Priority-Flood on a cache miss) benefits from a Workers Paid plan; if deploying on the Free tier, you can precompute HAND files locally with `scripts/precompute_hand.py` and upload them to R2 under `cache/hand/`.
 
 ## API Endpoints (Read-Only)
 

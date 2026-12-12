@@ -1,7 +1,7 @@
 """
 Cloudflare Python Worker compatible DEM -> D8 Flow Direction -> Drainage Network -> HAND engine.
 Uses free AWS Open Data Terrarium 30m elevation tiles (cached in Cloudflare R2),
-GeoJSON catchment polygons, and NumPy + SciPy + Pillow (no GDAL/rasterio/geopandas/shapely required).
+GeoJSON catchment polygons, and NumPy + Pillow (no SciPy/GDAL/rasterio/geopandas/shapely required).
 """
 
 from __future__ import annotations
@@ -12,11 +12,11 @@ import heapq
 import io
 import json
 import math
+from collections import deque
 from typing import Any
 
 import numpy as np
 from PIL import Image, ImageDraw
-from scipy import ndimage
 
 TERRARIUM_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
 
@@ -231,6 +231,103 @@ def rasterize_geojson_polygon(
     return np.asarray(img, dtype=np.uint8) > 0
 
 
+def _binary_erosion_3x3(mask: np.ndarray) -> np.ndarray:
+    """3x3 binary erosion with False outside grid edges (replaces scipy.ndimage.binary_erosion)."""
+    h, w = mask.shape
+    out = np.zeros((h, w), dtype=np.bool_)
+    if h < 3 or w < 3:
+        return out
+    out[1:-1, 1:-1] = (
+        mask[0:-2, 0:-2]
+        & mask[0:-2, 1:-1]
+        & mask[0:-2, 2:]
+        & mask[1:-1, 0:-2]
+        & mask[1:-1, 1:-1]
+        & mask[1:-1, 2:]
+        & mask[2:, 0:-2]
+        & mask[2:, 1:-1]
+        & mask[2:, 2:]
+    )
+    return out
+
+
+def _gaussian_filter_2d(arr: np.ndarray, sigma: float) -> np.ndarray:
+    """Separable 2D Gaussian blur in pure NumPy (replaces scipy.ndimage.gaussian_filter)."""
+    rad = max(1, int(round(3.0 * sigma)))
+    xs = np.arange(-rad, rad + 1, dtype=np.float64)
+    kernel = np.exp(-0.5 * (xs / sigma) ** 2)
+    kernel /= np.sum(kernel)
+
+    h, w = arr.shape
+    pad_x = np.pad(arr, ((0, 0), (rad, rad)), mode="edge")
+    tmp = np.zeros((h, w), dtype=np.float64)
+    for i, k in enumerate(kernel):
+        tmp += float(k) * pad_x[:, i : i + w]
+
+    pad_y = np.pad(tmp, ((rad, rad), (0, 0)), mode="edge")
+    out = np.zeros((h, w), dtype=np.float64)
+    for i, k in enumerate(kernel):
+        out += float(k) * pad_y[i : i + h, :]
+    return out
+
+
+def _distance_from_boundary(mask: np.ndarray) -> np.ndarray:
+    """Approximate distance in pixels from catchment boundary inward (replaces distance_transform_edt)."""
+    h, w = mask.shape
+    dist = np.zeros((h, w), dtype=np.float32)
+    boundary = mask & (~_binary_erosion_3x3(mask))
+    visited = ~mask | boundary
+    q: deque[tuple[int, int]] = deque()
+
+    br, bc = np.nonzero(boundary)
+    for r, c in zip(br.tolist(), bc.tolist()):
+        dist[r, c] = 1.0
+        q.append((r, c))
+
+    nbrs = ((-1, 0), (1, 0), (0, -1), (0, 1))
+    while q:
+        r, c = q.popleft()
+        nd = dist[r, c] + 1.0
+        for dr, dc in nbrs:
+            nr, nc = r + dr, c + dc
+            if 0 <= nr < h and 0 <= nc < w and not visited[nr, nc]:
+                visited[nr, nc] = True
+                dist[nr, nc] = nd
+                q.append((nr, nc))
+    return dist
+
+
+def _fill_missing_drain_elev(
+    drain_elev: np.ndarray, raw_smooth: np.ndarray, mask: np.ndarray, streams: np.ndarray
+) -> None:
+    """Fill any remaining masked cells with nearest stream elevation via multi-source BFS."""
+    h, w = mask.shape
+    visited = np.zeros((h, w), dtype=np.bool_)
+    src_val = np.full((h, w), np.nan, dtype=np.float64)
+    q: deque[tuple[int, int]] = deque()
+
+    sr, sc = np.nonzero(streams)
+    for r, c in zip(sr.tolist(), sc.tolist()):
+        visited[r, c] = True
+        src_val[r, c] = raw_smooth[r, c]
+        q.append((r, c))
+
+    remaining = int(np.sum(mask & np.isnan(drain_elev)))
+    nbrs = ((-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1))
+    while q and remaining > 0:
+        r, c = q.popleft()
+        val = src_val[r, c]
+        for dr, dc in nbrs:
+            nr, nc = r + dr, c + dc
+            if 0 <= nr < h and 0 <= nc < w and not visited[nr, nc]:
+                visited[nr, nc] = True
+                src_val[nr, nc] = val
+                if mask[nr, nc] and math.isnan(drain_elev[nr, nc]):
+                    drain_elev[nr, nc] = val
+                    remaining -= 1
+                q.append((nr, nc))
+
+
 def priority_flood_fill(dem: np.ndarray, mask: np.ndarray) -> np.ndarray:
     """
     Barnes et al. (2014) Priority-Flood depression filling with tiny epsilon gradient
@@ -241,7 +338,7 @@ def priority_flood_fill(dem: np.ndarray, mask: np.ndarray) -> np.ndarray:
     closed = np.zeros((h, w), dtype=np.bool_)
     heap: list[tuple[float, int, int]] = []
 
-    eroded = ndimage.binary_erosion(mask, structure=np.ones((3, 3), dtype=bool), border_value=False)
+    eroded = _binary_erosion_3x3(mask)
     boundary = mask & (~eroded)
     br, bc = np.nonzero(boundary)
     for r, c in zip(br.tolist(), bc.tolist()):
@@ -274,7 +371,7 @@ def compute_d8_and_hand(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Compute D8 flow accumulation, stream network mask, and HAND (meters)."""
     h, w = dem.shape
-    smooth = ndimage.gaussian_filter(dem.astype(np.float64), sigma=0.7)
+    smooth = _gaussian_filter_2d(dem.astype(np.float64), sigma=0.7)
     filled = priority_flood_fill(smooth, mask)
 
     nbrs = [
@@ -337,7 +434,7 @@ def compute_d8_and_hand(
         streams = mask & (acc >= max(5, q97))
 
     drain_elev = np.full((h, w), np.nan, dtype=np.float64)
-    raw_smooth = ndimage.gaussian_filter(dem.astype(np.float64), sigma=0.4)
+    raw_smooth = _gaussian_filter_2d(dem.astype(np.float64), sigma=0.4)
     drain_elev[streams] = raw_smooth[streams]
 
     for r, c in zip(reversed(rr_list), reversed(cc_list)):
@@ -351,9 +448,7 @@ def compute_d8_and_hand(
 
     missing = mask & np.isnan(drain_elev)
     if np.any(missing) and np.any(streams):
-        _, indices = ndimage.distance_transform_edt(~streams, return_indices=True)
-        mr, mc = np.nonzero(missing)
-        drain_elev[mr, mc] = raw_smooth[indices[0, mr, mc], indices[1, mr, mc]]
+        _fill_missing_drain_elev(drain_elev, raw_smooth, mask, streams)
 
     hand = np.where(mask, np.maximum(0.0, raw_smooth - drain_elev), -1.0).astype(np.float32)
     hand[streams] = 0.0
@@ -440,7 +535,7 @@ def compute_default_transect(
         gr = (north - gauge_lat) / (north - south) * (h - 1)
         gc = (gauge_lon - west) / (east - west) * (w - 1)
 
-        dist_edge = ndimage.distance_transform_edt(mask)
+        dist_edge = _distance_from_boundary(mask)
         mr = sr[main_idx]
         mc = sc[main_idx]
         ed = dist_edge[mr, mc]
