@@ -17,6 +17,7 @@ from workers import Response, WorkerEntrypoint
 from ana_client import (
     authenticate_ana,
     build_overview_payload,
+    inspect_jwt_expiry,
     refresh_live_snapshot,
 )
 from hand_engine import get_or_compute_catchment_hand
@@ -181,10 +182,19 @@ class Default(WorkerEntrypoint):
         _log("info", "ana_cron_started", cron=cron_expr, mode=mode)
 
         try:
-            token = await authenticate_ana(
+            token, auth_source = await authenticate_ana(
                 identificador=getattr(runtime_env, "ANA_IDENTIFICADOR", ""),
                 senha=getattr(runtime_env, "ANA_SENHA", ""),
                 fallback_token=getattr(runtime_env, "ANA_TOKEN", ""),
+            )
+            jwt_info = inspect_jwt_expiry(token)
+            _log(
+                "info",
+                "ana_auth_ok",
+                cron=cron_expr,
+                auth_source=auth_source,
+                is_jwt=jwt_info["is_jwt"],
+                token_remaining_seconds=jwt_info["remaining_seconds"],
             )
             metadata = await _load_metadata(runtime_env)
             station_info = await _load_station_info(runtime_env)

@@ -6,11 +6,12 @@ Uses native `workers.fetch` (zero external HTTP library dependencies).
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import time
 from datetime import datetime, timezone
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 ANA_BASE = "https://www.ana.gov.br/hidrowebservice/EstacoesTelemetricas"
 
@@ -291,12 +292,37 @@ def build_overview_payload(
     }
 
 
+def _strip_bearer(raw: str) -> str:
+    tok = (raw or "").strip()
+    if tok.lower().startswith("bearer "):
+        tok = tok[7:].strip()
+    return tok
+
+
+def inspect_jwt_expiry(token: str) -> dict[str, Any]:
+    """Decode JWT `exp` claim for safe diagnostic logging (never logs the token itself)."""
+    if not token or token.count(".") != 2:
+        return {"is_jwt": False, "remaining_seconds": None}
+    try:
+        payload_b64 = token.split(".")[1]
+        payload_b64 += "=" * (-len(payload_b64) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(payload_b64).decode("utf-8"))
+        exp = int(payload.get("exp", 0))
+        rem = exp - int(time.time()) if exp else None
+        return {"is_jwt": True, "remaining_seconds": rem}
+    except Exception:
+        return {"is_jwt": True, "remaining_seconds": None}
+
+
 async def authenticate_ana(
     identificador: str = "",
     senha: str = "",
     fallback_token: str = "",
-) -> str:
-    """Obtain a fresh ANA HidroWebService Bearer JWT via OAuth (preferred) or fallback token."""
+) -> tuple[str, str]:
+    """Obtain a fresh ANA HidroWebService Bearer JWT via OAuth (preferred) or fallback token.
+
+    Returns (token, source) where source is 'oauth' or 'fallback_token'.
+    """
     from workers import fetch
 
     ident = (identificador or "").strip()
@@ -320,15 +346,14 @@ async def authenticate_ana(
             if isinstance(items, dict)
             else (items[0].get("tokenautenticacao") if isinstance(items, list) and items else None)
         )
+        tok = _strip_bearer(str(tok or ""))
         if not tok:
             raise PermissionError("ANA OAuth response did not include tokenautenticacao")
-        return str(tok).strip()
+        return tok, "oauth"
 
-    tok = (fallback_token or "").strip()
-    if tok.lower().startswith("bearer "):
-        tok = tok[7:].strip()
+    tok = _strip_bearer(fallback_token)
     if tok:
-        return tok
+        return tok, "fallback_token"
 
     raise PermissionError(
         "Missing ANA credentials: set Worker secrets ANA_IDENTIFICADOR and ANA_SENHA."
@@ -348,7 +373,8 @@ async def fetch_telemetric_batch(
             "Codigos_Estacoes": ",".join(codes),
             "Tipo Filtro Data": "DATA_LEITURA",
             "Range Intervalo de busca": range_str,
-        }
+        },
+        quote_via=quote,
     )
     url = f"{ANA_BASE}/HidroinfoanaSerieTelemetricaAdotada/v2?{qs}"
 
