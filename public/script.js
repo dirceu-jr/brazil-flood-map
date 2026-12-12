@@ -97,6 +97,10 @@ function initMap() {
     zoomControl: true,
   });
 
+  map.attributionControl.setPrefix(
+    '<a href="https://leafletjs.com" title="A JavaScript library for interactive maps">Leaflet</a>'
+  );
+
   tileLayers = {
     light: L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png?key=cb1_28w3_1_91e338b49cc6497d9db8b8f6", {
       attribution: "&copy; OpenStreetMap &copy; CARTO · DEM: AWS Terrarium · ANA &amp; CAMELS-BR",
