@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mapa de Áreas Inundadas do Brasil — CAMELS-BR × ANA × DEM/HAND</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  >
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div>
+          <h1 data-i18n="brand.title">Mapa de Áreas Inundadas</h1>
+          <p class="brand-sub" data-i18n="brand.sub">Bacias CAMELS-BR · Telemetria ANA ao Vivo · DEM / HAND 30m</p>
+        </div>
+      </div>
+
+      <div class="kpi-strip" role="group" data-i18n-aria="kpi.groupAria" aria-label="Filtrar bacias por situação de cheia ao vivo">
+        <button type="button" class="kpi-pill kpi-flood" data-filter="flood" aria-pressed="false">
+          <span class="dot dot-flood" aria-hidden="true"></span>
+          <strong id="kpi-flood-count">—</strong>
+          <span data-i18n="kpi.flood">Inundação</span>
+        </button>
+        <button type="button" class="kpi-pill kpi-attention" data-filter="attention" aria-pressed="false">
+          <span class="dot dot-attention" aria-hidden="true"></span>
+          <strong id="kpi-attention-count">—</strong>
+          <span data-i18n="kpi.attention">Vazão Alta</span>
+        </button>
+        <button type="button" class="kpi-pill kpi-normal" data-filter="live" aria-pressed="true">
+          <span class="dot dot-normal" aria-hidden="true"></span>
+          <strong id="kpi-live-count">—</strong>
+          <span data-i18n="kpi.live">Ao Vivo</span>
+        </button>
+        <button type="button" class="kpi-pill" data-filter="all" aria-pressed="false">
+          <strong id="kpi-total-count">897</strong>
+          <span data-i18n="kpi.all">Todas</span>
+        </button>
+      </div>
+
+      <div class="topbar-actions">
+        <span id="snapshot-time" class="snapshot-meta" aria-live="polite" data-i18n="topbar.loadingSnapshot">Carregando dados da ANA…</span>
+        <div class="segmented" role="group" data-i18n-aria="topbar.langAria" aria-label="Selecionar idioma">
+          <button type="button" class="seg-btn active" data-lang="pt-BR" aria-pressed="true">PT</button>
+          <button type="button" class="seg-btn" data-lang="en" aria-pressed="false">EN</button>
+        </div>
+        <button type="button" id="btn-refresh-ana" class="btn btn-secondary">
+          <span class="btn-icon" aria-hidden="true">↻</span>
+          <span data-i18n="topbar.refresh">Atualizar ANA</span>
+        </button>
+        <button type="button" id="btn-open-token" class="btn btn-primary" data-i18n="topbar.anaApi">
+          API ANA
+        </button>
+      </div>
+    </header>
+
+    <aside class="sidebar" data-i18n-aria="sidebar.aria" aria-label="Navegador de bacias e estações">
+      <div class="sidebar-header">
+        <search class="search-box">
+          <label for="basin-search" class="sr-only" data-i18n="sidebar.searchLabel">Buscar rio, município, UF ou código da estação ANA</label>
+          <input
+            type="search"
+            id="basin-search"
+            data-i18n-placeholder="sidebar.searchPlaceholder"
+            placeholder="Buscar rio, cidade, UF ou código ANA…"
+            autocomplete="off"
+          >
+        </search>
+        <div class="sidebar-subrow">
+          <span id="list-count" class="muted-label" data-i18n="sidebar.loadingBasins">Carregando bacias…</span>
+          <button type="button" id="btn-overview" class="text-btn" data-i18n="sidebar.allBrazil">Ver todo o Brasil</button>
+        </div>
+      </div>
+
+      <ul id="basin-list" class="basin-list" data-i18n-aria="sidebar.listAria" aria-label="Bacias ordenadas por severidade de cheia"></ul>
+    </aside>
+
+    <main class="workspace">
+      <section class="card map-card" aria-labelledby="map-card-title">
+        <div class="card-header">
+          <div class="card-title-group">
+            <h2 id="map-card-title" data-i18n="map.title">Área Inundada — DEM / HAND</h2>
+            <span id="map-basin-subtitle" class="card-subtitle" data-i18n="map.selectPrompt">Selecione uma bacia para visualizar a inundação</span>
+          </div>
+          <div class="map-header-controls">
+            <span id="map-area-badge" class="area-badge" data-i18n="map.areaPlaceholder">— km² de bacia</span>
+            <div class="segmented" role="group" data-i18n-aria="map.basemapAria" aria-label="Estilo do mapa base">
+              <button type="button" class="seg-btn active" data-basemap="light" data-i18n="map.basemap.light">Claro</button>
+              <button type="button" class="seg-btn" data-basemap="terrain" data-i18n="map.basemap.terrain">Relevo</button>
+              <button type="button" class="seg-btn" data-basemap="satellite" data-i18n="map.basemap.satellite">Satélite</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="map-frame">
+          <div id="map" role="region" data-i18n-aria="map.regionAria" aria-label="Mapa interativo Leaflet mostrando bacias brasileiras e áreas inundadas HAND"></div>
+          <div id="map-loading" class="map-loading" hidden aria-live="polite">
+            <span class="spinner" aria-hidden="true"></span>
+            <span id="map-loading-text" data-i18n="map.loadingDefault">Calculando DEM 30m e mancha HAND…</span>
+          </div>
+          <div class="map-floating-bar">
+            <label class="toggle-chip">
+              <input type="checkbox" id="toggle-terrain" checked>
+              <span data-i18n="map.toggle.terrain">Terreno</span>
+            </label>
+            <label class="toggle-chip">
+              <input type="checkbox" id="toggle-streams" checked>
+              <span data-i18n="map.toggle.streams">Drenagem</span>
+            </label>
+            <label class="toggle-chip">
+              <input type="checkbox" id="toggle-transect" checked>
+              <span data-i18n="map.toggle.transect">Corte A–A&prime;</span>
+            </label>
+            <button type="button" id="btn-fit-basin" class="chip-btn" hidden data-i18n="map.fitBasin">Enquadrar Bacia</button>
+          </div>
+        </div>
+
+        <div class="legend-bar" data-i18n-aria="map.legendAria" aria-label="Legenda do mapa">
+          <span class="legend-item">
+            <span class="swatch swatch-water" aria-hidden="true"></span>
+            <span data-i18n="map.legend.water">Lâmina d'água inundada</span>
+          </span>
+          <span class="legend-item">
+            <span class="swatch swatch-terrain" aria-hidden="true"></span>
+            <span data-i18n="map.legend.terrain">Planície de inundação e relevo</span>
+          </span>
+          <span class="legend-item">
+            <span class="swatch swatch-gauge" aria-hidden="true"></span>
+            <span id="legend-bankfull-label" data-i18n="map.legend.gaugeDefault">Estação ANA / Calha cheia</span>
+          </span>
+          <span class="legend-hint" data-i18n-html="map.legend.hint">Arraste <strong>A</strong> ou <strong>A&prime;</strong> no mapa para cortar qualquer vale</span>
+        </div>
+      </section>
+
+      <section class="inspector-column" aria-label="Análise hidrológica da bacia selecionada">
+        <article class="card cross-section-card" aria-labelledby="cross-section-title">
+          <div class="card-header">
+            <div class="card-title-group">
+              <h2 id="cross-section-title" data-i18n="cs.title">Perfil Transversal do Vale (A–A&prime;)</h2>
+              <span id="transect-meta" class="card-subtitle" data-i18n="cs.dragHint">Arraste os pontos A / A&prime; no mapa para reposicionar</span>
+            </div>
+            <div class="cross-section-tools">
+              <span class="unit-label" data-i18n="cs.unit">Elevação HAND (m)</span>
+              <button type="button" id="btn-zoom-relief" class="chip-btn" aria-pressed="false" data-i18n="cs.fullRelief">Relevo Total</button>
+            </div>
+          </div>
+
+          <div class="cross-section-canvas-wrap">
+            <svg
+              id="cross-section-svg"
+              class="cross-section-svg"
+              viewBox="0 0 640 270"
+              role="img"
+              aria-labelledby="cross-section-svg-title cross-section-svg-desc"
+            >
+              <title id="cross-section-svg-title">Perfil transversal do vale ao longo do corte A até A-linha</title>
+              <desc id="cross-section-svg-desc">Perfil HAND do terreno, nível de calha cheia e lâmina d'água inundada.</desc>
+            </svg>
+          </div>
+
+          <div class="stage-simulator">
+            <div class="simulator-top">
+              <label for="stage-slider" class="sim-label">
+                <span data-i18n="sim.label">Nível d'Água (lâmina HAND):</span>
+                <strong id="stage-readout" class="mono">— m</strong>
+                <span id="stage-mode-badge" class="mode-pill mode-live" data-i18n="sim.modeLive">ANA ao Vivo</span>
+              </label>
+              <button type="button" id="btn-reset-live" class="text-btn" hidden data-i18n="sim.resetLive">Voltar ao valor ao vivo</button>
+            </div>
+            <input
+              type="range"
+              id="stage-slider"
+              min="0"
+              max="18"
+              step="0.05"
+              value="3.0"
+              data-i18n-aria="sim.sliderAria"
+              aria-label="Simular nível d'água em metros acima do canal do rio"
+            >
+            <div class="sim-metrics">
+              <div class="metric-tile">
+                <span class="metric-k" data-i18n="sim.floodedArea">Área Inundada</span>
+                <strong id="metric-flood-area" class="metric-v mono">—</strong>
+                <span id="metric-flood-pct" class="metric-sub">—</span>
+              </div>
+              <div class="metric-tile">
+                <span class="metric-k" data-i18n="sim.overbankDepth">Lâmina Fora da Calha</span>
+                <strong id="metric-overbank" class="metric-v mono">—</strong>
+                <span id="metric-bankfull" class="metric-sub">—</span>
+              </div>
+              <div class="metric-tile">
+                <span class="metric-k" data-i18n="sim.liveDischarge">Vazão ao Vivo</span>
+                <strong id="metric-discharge" class="metric-v mono">—</strong>
+                <span id="metric-q-ratio" class="metric-sub">—</span>
+              </div>
+              <div class="metric-tile">
+                <span class="metric-k" data-i18n="sim.cotaRain">Cota / Chuva (24h)</span>
+                <strong id="metric-cota" class="metric-v mono">—</strong>
+                <span id="metric-rain" class="metric-sub">—</span>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <article class="card hydrograph-card" aria-labelledby="hydrograph-title">
+          <div class="card-header">
+            <div class="card-title-group">
+              <h2 id="hydrograph-title" data-i18n="hydro.title">Telemetria ANA (48h) e Referências CAMELS-BR</h2>
+              <span id="hydrograph-subtitle" class="card-subtitle" data-i18n="hydro.subtitleDefault">Cota, vazão e períodos de retorno históricos</span>
+            </div>
+            <span id="severity-badge" class="severity-badge severity-normal">—</span>
+          </div>
+
+          <div class="hydrograph-grid">
+            <div class="hydro-chart-wrap">
+              <svg
+                id="hydrograph-svg"
+                class="hydrograph-svg"
+                viewBox="0 0 560 145"
+                role="img"
+                aria-label="Série telemétrica ANA das últimas 48 horas"
+              ></svg>
+            </div>
+
+            <div class="baseline-bar-block">
+              <div class="baseline-head">
+                <span class="muted-label" data-i18n="hydro.contextTitle">Contexto Histórico de Vazões (CAMELS-BR)</span>
+                <span id="baseline-years" class="muted-label mono">—</span>
+              </div>
+              <div id="baseline-meter" class="baseline-meter"></div>
+              <dl id="station-facts" class="station-facts"></dl>
+            </div>
+          </div>
+        </article>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="ana-dialog" closedby="any" aria-labelledby="ana-dialog-title">
+    <div class="dialog-header">
+      <h1 id="ana-dialog-title" data-i18n="dialog.title">Conexão com a API ANA HidroWebService</h1>
+      <form method="dialog">
+        <button type="submit" class="icon-close" data-i18n-aria="dialog.closeAria" aria-label="Fechar janela">&times;</button>
+      </form>
+    </div>
+
+    <div class="dialog-body">
+      <p id="token-status-banner" class="status-banner" data-i18n="dialog.checkingToken">Verificando status do token…</p>
+
+      <form id="token-form" class="dialog-form">
+        <fieldset>
+          <legend data-i18n="dialog.opt1Legend">Opção 1 — Colar Token Bearer JWT</legend>
+          <label for="input-bearer-token" data-i18n="dialog.opt1Label">Token Bearer (válido por 60 min)</label>
+          <textarea
+            id="input-bearer-token"
+            rows="3"
+            placeholder="eyJhbGciOiJIUzUxMiJ9..."
+            autocomplete="off"
+          ></textarea>
+        </fieldset>
+
+        <fieldset>
+          <legend data-i18n="dialog.opt2Legend">Opção 2 — Gerar Novo Token via OAuth da ANA</legend>
+          <div class="two-col">
+            <div>
+              <label for="input-ana-id" data-i18n="dialog.idLabel">Identificador</label>
+              <input type="text" id="input-ana-id" autocomplete="username" data-i18n-placeholder="dialog.idPlaceholder" placeholder="Usuário da API ANA">
+            </div>
+            <div>
+              <label for="input-ana-pass" data-i18n="dialog.passLabel">Senha</label>
+              <input type="password" id="input-ana-pass" autocomplete="current-password" data-i18n-placeholder="dialog.passPlaceholder" placeholder="Senha da API ANA">
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend data-i18n="dialog.scopeLegend">Escopo da Atualização (Requisições à API ANA)</legend>
+          <label for="select-refresh-mode" data-i18n="dialog.scopeLabel">Estações consultadas ao atualizar</label>
+          <select id="select-refresh-mode">
+            <option value="telemetric" selected data-i18n="dialog.scopeTelemetric">Estações telemétricas ativas (~406 estações · 41 reqs)</option>
+            <option value="live" data-i18n="dialog.scopeLive">Apenas estações ao vivo (~264 estações · 27 reqs)</option>
+            <option value="all" data-i18n="dialog.scopeAll">Varredura completa CAMELS-BR (897 estações · 90 reqs)</option>
+          </select>
+        </fieldset>
+
+        <p id="token-form-msg" class="form-msg" aria-live="polite"></p>
+
+        <div class="dialog-actions">
+          <button type="button" id="btn-cancel-dialog" class="btn btn-secondary" data-i18n="dialog.closeBtn">Fechar</button>
+          <button type="submit" id="btn-save-token" class="btn btn-primary" autofocus data-i18n="dialog.submitBtn">Conectar e Atualizar Dados</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+  <script src="/i18n.js"></script>
+  <script src="/script.js"></script>
+</body>
+</html>

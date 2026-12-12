@@ -1,0 +1,399 @@
+/* Lightweight zero-dependency i18n (pt-BR default + en) for Brazil Live Flood Map */
+
+const I18N_STORAGE_KEY = "brazil-flood-map-lang";
+
+const TRANSLATIONS = {
+  "pt-BR": {
+    "meta.title": "Mapa de Áreas Inundadas do Brasil — CAMELS-BR × ANA × DEM/HAND",
+    "brand.title": "Mapa de Áreas Inundadas",
+    "brand.sub": "Bacias CAMELS-BR · Telemetria ANA ao Vivo · DEM / HAND 30m",
+
+    "kpi.groupAria": "Filtrar bacias por situação de cheia ao vivo",
+    "kpi.flood": "Inundação",
+    "kpi.attention": "Vazão Alta",
+    "kpi.live": "Ao Vivo",
+    "kpi.all": "Todas",
+
+    "topbar.loadingSnapshot": "Carregando dados da ANA…",
+    "topbar.errorSnapshot": "Erro ao carregar dados",
+    "topbar.snapshotMeta": "ANA ao Vivo · {date}{reqs}",
+    "topbar.reqsSuffix": " · {n} reqs",
+    "topbar.refresh": "Atualizar ANA",
+    "topbar.anaApi": "API ANA",
+    "topbar.langAria": "Selecionar idioma",
+
+    "sidebar.aria": "Navegador de bacias e estações",
+    "sidebar.searchLabel": "Buscar rio, município, UF ou código da estação ANA",
+    "sidebar.searchPlaceholder": "Buscar rio, cidade, UF ou código ANA…",
+    "sidebar.loadingBasins": "Carregando bacias…",
+    "sidebar.allBrazil": "Ver todo o Brasil",
+    "sidebar.listAria": "Bacias ordenadas por severidade de cheia",
+    "sidebar.countOne": "1 bacia",
+    "sidebar.countMany": "{n} bacias",
+    "sidebar.bfShort": "{pct}% calha",
+    "sidebar.qMedianPrefix": "Q50 {q} m³/s",
+
+    "severity.severe": "Cheia Severa",
+    "severity.flood": "Inundação",
+    "severity.attention": "Atenção",
+    "severity.normal": "Normal",
+    "severity.offline": "Sem Telemetria",
+
+    "rp.normal": "Normal",
+    "rp.highFlow": "Vazão alta (>Q90)",
+    "rp.flood2_5": "Cheia 2–5 anos",
+    "rp.flood5_10": "Cheia 5–10 anos",
+    "rp.flood10plus": "Cheia ≥ 10 anos",
+    "rp.highStage": "Cota elevada",
+    "rp.elevatedStage": "Cota em atenção",
+    "rp.noTelemetry": "Sem telemetria",
+
+    "map.title": "Área Inundada — DEM / HAND",
+    "map.selectPrompt": "Selecione uma bacia para visualizar a inundação",
+    "map.loadError": "Não foi possível carregar o DEM/HAND desta bacia.",
+    "map.areaBadge": "{area} km² de bacia",
+    "map.areaPlaceholder": "— km² de bacia",
+    "map.basemapAria": "Estilo do mapa base",
+    "map.basemap.light": "Claro",
+    "map.basemap.terrain": "Relevo",
+    "map.basemap.satellite": "Satélite",
+    "map.regionAria": "Mapa interativo Leaflet mostrando bacias brasileiras e áreas inundadas HAND",
+    "map.loadingDefault": "Calculando DEM 30m e mancha HAND…",
+    "map.loadingInitial": "Carregando bacias CAMELS-BR e telemetria ANA ao vivo…",
+    "map.loadingBasin": "Baixando DEM 30m e calculando inundação HAND…",
+    "map.loadingRefresh": "Consultando ANA HidroWebService ({mode}, ~{reqs} reqs)…",
+    "map.toggle.terrain": "Terreno",
+    "map.toggle.streams": "Drenagem",
+    "map.toggle.transect": "Corte A–A′",
+    "map.fitBasin": "Enquadrar Bacia",
+    "map.legendAria": "Legenda do mapa",
+    "map.legend.water": "Lâmina d'água inundada",
+    "map.legend.terrain": "Planície de inundação e relevo",
+    "map.legend.gaugeDefault": "Estação ANA / Calha cheia",
+    "map.legend.gaugeBankfull": "Estação ANA / Calha cheia ({m} m)",
+    "map.legend.hint": "Arraste <strong>A</strong> ou <strong>A′</strong> no mapa para cortar qualquer vale",
+    "map.gaugeTooltip": "<strong>Estação ANA {id}</strong><br>{name}",
+    "map.noDischarge": "Sem vazão",
+    "map.cotaLabel": "Cota {m} m",
+
+    "cs.title": "Perfil Transversal do Vale (A–A′)",
+    "cs.dragHint": "Arraste os pontos A / A′ no mapa para reposicionar",
+    "cs.meta": "Extensão {km} km · DEM {px} m/px{custom}",
+    "cs.customSuffix": " · Corte A–A′ personalizado",
+    "cs.unit": "Elevação HAND (m)",
+    "cs.fullRelief": "Relevo Total",
+    "cs.svgTitle": "Perfil transversal do vale ao longo do corte A até A-linha",
+    "cs.svgDesc": "Perfil HAND ao longo de {km} km com calha cheia em {bf} m e nível d'água em {wl} m.",
+    "cs.bankfullLine": "Calha cheia {m} m",
+    "cs.simCallout": "sim {m} m",
+    "cs.cotaCallout": "cota {cota} m (HAND {wl} m)",
+    "cs.handCallout": "HAND {wl} m",
+
+    "sim.label": "Nível d'Água (lâmina HAND):",
+    "sim.sliderAria": "Simular nível d'água em metros acima do canal do rio",
+    "sim.resetLive": "Voltar ao valor ao vivo",
+    "sim.modeLive": "ANA ao Vivo",
+    "sim.modeSim": "Simulado",
+    "sim.modeBaseline": "Referência",
+    "sim.floodedArea": "Área Inundada",
+    "sim.pctOfBasin": "{pct}% da bacia",
+    "sim.overbankDepth": "Lâmina Fora da Calha",
+    "sim.bankfullSub": "Calha cheia {m} m",
+    "sim.liveDischarge": "Vazão ao Vivo",
+    "sim.pctBankfullQ": "{pct}% da vazão de calha cheia",
+    "sim.medianFallback": "Mediana CAMELS-BR (sem telemetria)",
+    "sim.cotaRain": "Cota / Chuva (24h)",
+    "sim.rainSub": "Chuva 24h: {mm} mm",
+    "sim.offlineSub": "Estação convencional / sem telemetria",
+
+    "hydro.title": "Telemetria ANA (48h) e Referências CAMELS-BR",
+    "hydro.subtitleDefault": "Cota, vazão e períodos de retorno históricos",
+    "hydro.subtitleLive": "Última leitura ANA: {ts} ({n} amostras telemétricas em 48h)",
+    "hydro.subtitleOffline": "Estação sem transmissão telemétrica ativa; exibindo estatísticas históricas CAMELS-BR",
+    "hydro.noLiveSeries": "Sem leituras telemétricas nas últimas 48h para a estação {id}. Use o controle acima para simular a cheia.",
+    "hydro.yDischarge": "Vazão (m³/s) + Barras de chuva",
+    "hydro.yStage": "Cota (m) + Barras de chuva",
+    "hydro.bankfullQ": "Calha cheia {q} m³/s",
+    "hydro.contextTitle": "Contexto Histórico de Vazões (CAMELS-BR)",
+    "hydro.years": "{min}–{max} ({n} anos)",
+    "hydro.q50": "Mediana Q50",
+    "hydro.q90": "Vazão Alta Q90",
+    "hydro.qbf": "Calha Cheia (~2a)",
+    "hydro.q10": "Cheia 10 anos",
+
+    "facts.code": "Código ANA",
+    "facts.river": "Rio",
+    "facts.location": "Localização",
+    "facts.operator": "Operadora",
+    "facts.elev": "Alt. Estação",
+    "facts.slope": "Decliv. Média",
+
+    "dialog.title": "Conexão com a API ANA HidroWebService",
+    "dialog.closeAria": "Fechar janela",
+    "dialog.checkingToken": "Verificando status do token…",
+    "dialog.tokenMissing": "Nenhum token da ANA configurado. Exibindo snapshot em cache até conectar.",
+    "dialog.tokenActive": "Token Bearer da ANA ativo (~{mins} min restantes).",
+    "dialog.tokenExpired": "Token Bearer da ANA expirado (validade de 60 min). Cole um novo token ou autentique abaixo.",
+    "dialog.opt1Legend": "Opção 1 — Colar Token Bearer JWT",
+    "dialog.opt1Label": "Token Bearer (válido por 60 min)",
+    "dialog.opt2Legend": "Opção 2 — Gerar Novo Token via OAuth da ANA",
+    "dialog.idLabel": "Identificador",
+    "dialog.idPlaceholder": "Usuário da API ANA",
+    "dialog.passLabel": "Senha",
+    "dialog.passPlaceholder": "Senha da API ANA",
+    "dialog.scopeLegend": "Escopo da Atualização (Requisições à API ANA)",
+    "dialog.scopeLabel": "Estações consultadas ao atualizar",
+    "dialog.scopeTelemetric": "Estações telemétricas ativas (~406 estações · 41 reqs)",
+    "dialog.scopeLive": "Apenas estações ao vivo (~264 estações · 27 reqs)",
+    "dialog.scopeAll": "Varredura completa CAMELS-BR (897 estações · 90 reqs)",
+    "dialog.closeBtn": "Fechar",
+    "dialog.submitBtn": "Conectar e Atualizar Dados",
+    "dialog.needCreds": "Cole um token Bearer ou informe seu Identificador e Senha da ANA.",
+    "dialog.connecting": "Conectando ao ANA HidroWebService…",
+  },
+
+  en: {
+    "meta.title": "Brazil Live Flood Map — CAMELS-BR × ANA × DEM/HAND",
+    "brand.title": "Brazil Live Flood Map",
+    "brand.sub": "CAMELS-BR Catchments · ANA Live Telemetry · 30m DEM / HAND",
+
+    "kpi.groupAria": "Filter basins by live flood status",
+    "kpi.flood": "Flooding",
+    "kpi.attention": "High Flow",
+    "kpi.live": "Live Gauges",
+    "kpi.all": "All Basins",
+
+    "topbar.loadingSnapshot": "Loading ANA snapshot…",
+    "topbar.errorSnapshot": "Error loading data",
+    "topbar.snapshotMeta": "ANA Live · {date}{reqs}",
+    "topbar.reqsSuffix": " · {n} reqs",
+    "topbar.refresh": "Refresh ANA",
+    "topbar.anaApi": "ANA API",
+    "topbar.langAria": "Select language",
+
+    "sidebar.aria": "Catchment and gauge browser",
+    "sidebar.searchLabel": "Search river, city, state, or ANA gauge code",
+    "sidebar.searchPlaceholder": "Search river, city, UF, or gauge ID…",
+    "sidebar.loadingBasins": "Loading basins…",
+    "sidebar.allBrazil": "All Brazil View",
+    "sidebar.listAria": "Catchments sorted by flood severity",
+    "sidebar.countOne": "1 catchment",
+    "sidebar.countMany": "{n} catchments",
+    "sidebar.bfShort": "{pct}% bf",
+    "sidebar.qMedianPrefix": "Q50 {q} m³/s",
+
+    "severity.severe": "Severe Flood",
+    "severity.flood": "Flooding",
+    "severity.attention": "High Flow",
+    "severity.normal": "Normal",
+    "severity.offline": "No Telemetry",
+
+    "rp.normal": "Normal",
+    "rp.highFlow": "High flow (>Q90)",
+    "rp.flood2_5": "2–5 yr flood",
+    "rp.flood5_10": "5–10 yr flood",
+    "rp.flood10plus": "≥ 10-yr flood",
+    "rp.highStage": "High stage",
+    "rp.elevatedStage": "Elevated stage",
+    "rp.noTelemetry": "No telemetry",
+
+    "map.title": "DEM / HAND Flooded Area",
+    "map.selectPrompt": "Select a basin to inspect inundation",
+    "map.loadError": "Could not load DEM/HAND for this basin.",
+    "map.areaBadge": "{area} km² catchment",
+    "map.areaPlaceholder": "— km² catchment",
+    "map.basemapAria": "Basemap style",
+    "map.basemap.light": "Light",
+    "map.basemap.terrain": "Terrain",
+    "map.basemap.satellite": "Satellite",
+    "map.regionAria": "Interactive Leaflet map showing Brazilian catchments and HAND flooded areas",
+    "map.loadingDefault": "Computing 30m DEM & HAND inundation…",
+    "map.loadingInitial": "Loading CAMELS-BR basins & live ANA telemetry…",
+    "map.loadingBasin": "Fetching 30m DEM & computing HAND inundation…",
+    "map.loadingRefresh": "Polling ANA HidroWebService ({mode}, ~{reqs} reqs)…",
+    "map.toggle.terrain": "Terrain",
+    "map.toggle.streams": "Streams",
+    "map.toggle.transect": "A–A′ Line",
+    "map.fitBasin": "Fit Basin",
+    "map.legendAria": "Map legend",
+    "map.legend.water": "Inundated water depth",
+    "map.legend.terrain": "Floodplain & divide terrain",
+    "map.legend.gaugeDefault": "ANA Gauge / Bankfull",
+    "map.legend.gaugeBankfull": "ANA Gauge / Bankfull ({m} m)",
+    "map.legend.hint": "Drag <strong>A</strong> or <strong>A′</strong> on map to slice any valley",
+    "map.gaugeTooltip": "<strong>ANA Gauge {id}</strong><br>{name}",
+    "map.noDischarge": "No discharge",
+    "map.cotaLabel": "Stage {m} m",
+
+    "cs.title": "Valley Cross-Section (A–A′)",
+    "cs.dragHint": "Drag A / A′ handles on the map to relocate",
+    "cs.meta": "Span {km} km · DEM {px} m/px{custom}",
+    "cs.customSuffix": " · Custom A–A′",
+    "cs.unit": "HAND elevation (m)",
+    "cs.fullRelief": "Full Relief",
+    "cs.svgTitle": "Valley Cross-Section along transect A to A-prime",
+    "cs.svgDesc": "Terrain HAND profile across {km} km with bankfull at {bf} meters and water level at {wl} meters.",
+    "cs.bankfullLine": "Bankfull {m} m",
+    "cs.simCallout": "sim {m} m",
+    "cs.cotaCallout": "cota {cota} m (HAND {wl} m)",
+    "cs.handCallout": "HAND {wl} m",
+
+    "sim.label": "Water Level (HAND depth):",
+    "sim.sliderAria": "Simulate flood water level in meters above river channel",
+    "sim.resetLive": "Reset to Live",
+    "sim.modeLive": "Live ANA",
+    "sim.modeSim": "Simulated",
+    "sim.modeBaseline": "Baseline",
+    "sim.floodedArea": "Flooded Area",
+    "sim.pctOfBasin": "{pct}% of basin",
+    "sim.overbankDepth": "Overbank Depth",
+    "sim.bankfullSub": "Bankfull {m} m",
+    "sim.liveDischarge": "Live Discharge",
+    "sim.pctBankfullQ": "{pct}% of bankfull Q",
+    "sim.medianFallback": "CAMELS-BR median (no live telemetry)",
+    "sim.cotaRain": "Gauge Cota / Rain",
+    "sim.rainSub": "24h rain {mm} mm",
+    "sim.offlineSub": "Offline / conventional gauge",
+
+    "hydro.title": "Live ANA 48h Telemetry & CAMELS-BR Baselines",
+    "hydro.subtitleDefault": "Observed stage, discharge, and historical return periods",
+    "hydro.subtitleLive": "Latest ANA reading: {ts} ({n} telemetric samples in 48h)",
+    "hydro.subtitleOffline": "Station has no active ANA telemetric feed; showing CAMELS-BR historical statistics",
+    "hydro.noLiveSeries": "No live 48h telemetric readings for station {id}. Use the slider above to simulate flood depth.",
+    "hydro.yDischarge": "Discharge (m³/s) + Rain bars",
+    "hydro.yStage": "Stage (m) + Rain bars",
+    "hydro.bankfullQ": "Bankfull {q} m³/s",
+    "hydro.contextTitle": "CAMELS-BR Historical Flow Context",
+    "hydro.years": "{min}–{max} ({n} yrs)",
+    "hydro.q50": "Median Q50",
+    "hydro.q90": "High Q90",
+    "hydro.qbf": "Bankfull (~2yr)",
+    "hydro.q10": "10-yr Flood",
+
+    "facts.code": "ANA Code",
+    "facts.river": "River",
+    "facts.location": "Location",
+    "facts.operator": "Operator",
+    "facts.elev": "Gauge Elev.",
+    "facts.slope": "Mean Slope",
+
+    "dialog.title": "ANA HidroWebService API Connection",
+    "dialog.closeAria": "Close dialog",
+    "dialog.checkingToken": "Checking token status…",
+    "dialog.tokenMissing": "No ANA token configured. Showing cached snapshot until connected.",
+    "dialog.tokenActive": "ANA Bearer token active (~{mins} min remaining).",
+    "dialog.tokenExpired": "ANA Bearer token expired (tokens last 60 min). Paste a fresh token or authenticate below.",
+    "dialog.opt1Legend": "Option 1 — Paste Bearer JWT Token",
+    "dialog.opt1Label": "Bearer Token (valid 60 min)",
+    "dialog.opt2Legend": "Option 2 — Mint Fresh Token via ANA OAuth",
+    "dialog.idLabel": "Identificador",
+    "dialog.idPlaceholder": "ANA API user ID",
+    "dialog.passLabel": "Senha",
+    "dialog.passPlaceholder": "ANA API password",
+    "dialog.scopeLegend": "Refresh Scope (ANA API Requests per Refresh)",
+    "dialog.scopeLabel": "Stations polled on Refresh ANA",
+    "dialog.scopeTelemetric": "Active telemetric gauges (~406 stations · 41 requests)",
+    "dialog.scopeLive": "Previously live gauges only (~264 stations · 27 requests)",
+    "dialog.scopeAll": "Full CAMELS-BR rescan (897 stations · 90 requests)",
+    "dialog.closeBtn": "Close",
+    "dialog.submitBtn": "Connect & Refresh Live Data",
+    "dialog.needCreds": "Paste a Bearer token or enter your ANA Identificador and Senha.",
+    "dialog.connecting": "Connecting to ANA HidroWebService…",
+  },
+};
+
+const RETURN_PERIOD_MAP = {
+  "Normal": "rp.normal",
+  "High flow (>Q90)": "rp.highFlow",
+  "2-5 yr flood": "rp.flood2_5",
+  "5-10 yr flood": "rp.flood5_10",
+  ">= 10-yr flood": "rp.flood10plus",
+  "High stage": "rp.highStage",
+  "Elevated stage": "rp.elevatedStage",
+  "No telemetry": "rp.noTelemetry",
+};
+
+const I18N = {
+  lang: "pt-BR",
+  listeners: [],
+
+  init() {
+    const saved = localStorage.getItem(I18N_STORAGE_KEY);
+    if (saved && TRANSLATIONS[saved]) {
+      this.lang = saved;
+    } else {
+      this.lang = "pt-BR";
+    }
+    this.applyDom();
+  },
+
+  setLang(lang) {
+    if (!TRANSLATIONS[lang] || lang === this.lang) return;
+    this.lang = lang;
+    localStorage.setItem(I18N_STORAGE_KEY, lang);
+    this.applyDom();
+    for (const fn of this.listeners) fn(lang);
+  },
+
+  onChange(fn) {
+    this.listeners.push(fn);
+  },
+
+  t(key, vars = {}) {
+    const dict = TRANSLATIONS[this.lang] || TRANSLATIONS["pt-BR"];
+    let str = dict[key] ?? TRANSLATIONS["pt-BR"][key] ?? key;
+    for (const [k, v] of Object.entries(vars)) {
+      str = str.replaceAll(`{${k}}`, String(v));
+    }
+    return str;
+  },
+
+  tReturnPeriod(rawLabel) {
+    const key = RETURN_PERIOD_MAP[rawLabel];
+    return key ? this.t(key) : rawLabel || "";
+  },
+
+  fmtNum(val, decimals = 1) {
+    if (val == null || Number.isNaN(Number(val))) return "—";
+    return new Intl.NumberFormat(this.lang, {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    }).format(Number(val));
+  },
+
+  fmtDate(iso) {
+    if (!iso) return "—";
+    const dt = new Date(iso);
+    return new Intl.DateTimeFormat(this.lang, {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(dt);
+  },
+
+  applyDom() {
+    document.documentElement.lang = this.lang;
+    document.title = this.t("meta.title");
+
+    document.querySelectorAll("[data-i18n]").forEach((el) => {
+      el.textContent = this.t(el.dataset.i18n);
+    });
+    document.querySelectorAll("[data-i18n-html]").forEach((el) => {
+      el.innerHTML = this.t(el.dataset.i18nHtml);
+    });
+    document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+      el.setAttribute("placeholder", this.t(el.dataset.i18nPlaceholder));
+    });
+    document.querySelectorAll("[data-i18n-aria]").forEach((el) => {
+      el.setAttribute("aria-label", this.t(el.dataset.i18nAria));
+    });
+    document.querySelectorAll(".seg-btn[data-lang]").forEach((btn) => {
+      const active = btn.dataset.lang === this.lang;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
+  },
+};
+
+window.I18N = I18N;
