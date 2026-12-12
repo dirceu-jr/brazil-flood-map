@@ -1,0 +1,7 @@
+# Local Cloudflare Worker secrets for `uv run pywrangler dev`
+# Copy to `.dev.vars` (git-ignored). In production, set with `wrangler secret put`.
+ANA_IDENTIFICADOR=
+ANA_SENHA=
+
+# Optional fallback if testing with a short-lived Bearer JWT instead of OAuth:
+# ANA_TOKEN=

@@ -1,0 +1,442 @@
+"""
+ANA HidroWebService async client & flood classification logic for Cloudflare Python Workers.
+Uses native `workers.fetch` (zero external HTTP library dependencies).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from datetime import datetime, timezone
+from typing import Any
+from urllib.parse import urlencode
+
+ANA_BASE = "https://www.ana.gov.br/hidrowebservice/EstacoesTelemetricas"
+
+
+def parse_float(val: Any) -> float | None:
+    if val is None or val == "":
+        return None
+    try:
+        v = float(str(val).replace(",", "."))
+        return v if v == v else None
+    except (ValueError, TypeError):
+        return None
+
+
+def classify_flood(
+    vazao_m3s: float | None,
+    cota_m: float | None,
+    chuva_24h: float | None,
+    meta: dict[str, Any],
+) -> dict[str, Any]:
+    """Compare live discharge against CAMELS-BR historical thresholds to determine flood state and HAND depth."""
+    stats = meta.get("stats") or {}
+    q50 = stats.get("q50") or 1.0
+    q90 = stats.get("q90") or q50 * 2.5
+    q95 = stats.get("q95") or q50 * 3.5
+    q2 = stats.get("q2_yr") or stats.get("q_bankfull") or q95 * 1.4
+    q5 = stats.get("q5_yr") or q2 * 1.5
+    q10 = stats.get("q10_yr") or q2 * 2.0
+    q_bankfull = stats.get("q_bankfull") or q2
+    bankfull_depth = float(meta.get("bankfull_depth_m") or 2.5)
+
+    # Hydraulic geometry depth scaling: d / d_bf = (Q / Q_bf)^0.40
+    severity = "normal"
+    severity_rank = 0
+    return_period_label = "< 1 yr"
+    q_ratio_bankfull = None
+    q_ratio_median = None
+    est_channel_depth_m = None
+    overbank_depth_m = 0.0
+
+    if vazao_m3s is not None and vazao_m3s >= 0 and q_bankfull > 0:
+        q_ratio_bankfull = round(vazao_m3s / q_bankfull, 3)
+        q_ratio_median = round(vazao_m3s / max(q50, 0.1), 2)
+        est_channel_depth_m = round(
+            bankfull_depth * ((max(vazao_m3s, 0.01) / q_bankfull) ** 0.40), 2
+        )
+
+        if vazao_m3s >= q10:
+            severity = "severe"
+            severity_rank = 3
+            return_period_label = ">= 10-yr flood"
+        elif vazao_m3s >= q5:
+            severity = "flood"
+            severity_rank = 2
+            return_period_label = "5-10 yr flood"
+        elif vazao_m3s >= q_bankfull:
+            severity = "flood"
+            severity_rank = 2
+            return_period_label = "2-5 yr flood"
+        elif vazao_m3s >= q90:
+            severity = "attention"
+            severity_rank = 1
+            return_period_label = "High flow (>Q90)"
+        else:
+            severity = "normal"
+            severity_rank = 0
+            return_period_label = "Normal"
+
+        overbank_depth_m = round(max(0.0, est_channel_depth_m - bankfull_depth), 2)
+    elif cota_m is not None:
+        est_channel_depth_m = round(max(0.2, cota_m), 2)
+        if cota_m >= bankfull_depth * 1.4:
+            severity = "flood"
+            severity_rank = 2
+            return_period_label = "High stage"
+            overbank_depth_m = round(cota_m - bankfull_depth, 2)
+        elif cota_m >= bankfull_depth:
+            severity = "attention"
+            severity_rank = 1
+            return_period_label = "Elevated stage"
+
+    return {
+        "severity": severity,
+        "severity_rank": severity_rank,
+        "return_period_label": return_period_label,
+        "q_ratio_bankfull": q_ratio_bankfull,
+        "q_ratio_median": q_ratio_median,
+        "bankfull_depth_m": bankfull_depth,
+        "est_channel_depth_m": est_channel_depth_m,
+        "overbank_depth_m": overbank_depth_m,
+        "hand_water_level_m": (
+            est_channel_depth_m
+            if est_channel_depth_m is not None
+            else round(bankfull_depth * 0.45, 2)
+        ),
+    }
+
+
+def summarize_station_series(
+    gid: str, rows: list[dict[str, Any]], meta: dict[str, Any]
+) -> dict[str, Any] | None:
+    if not rows:
+        return None
+
+    parsed = []
+    for r in rows:
+        ts = r.get("Data_Hora_Medicao")
+        if not ts:
+            continue
+        cota_cm = parse_float(r.get("Cota_Adotada"))
+        vazao = parse_float(r.get("Vazao_Adotada"))
+        chuva = parse_float(r.get("Chuva_Adotada"))
+        if cota_cm is None and vazao is None and chuva is None:
+            continue
+        parsed.append(
+            {
+                "ts": ts[:19],
+                "cota_cm": cota_cm,
+                "cota_m": round(cota_cm / 100.0, 3) if cota_cm is not None else None,
+                "vazao_m3s": round(vazao, 2) if vazao is not None else None,
+                "chuva_mm": round(chuva, 2) if chuva is not None else None,
+            }
+        )
+
+    if not parsed:
+        return None
+
+    parsed.sort(key=lambda x: x["ts"])
+
+    latest_cota = next((x for x in reversed(parsed) if x["cota_m"] is not None), None)
+    latest_vazao = next((x for x in reversed(parsed) if x["vazao_m3s"] is not None), None)
+    latest_any = parsed[-1]
+
+    cota_m = latest_cota["cota_m"] if latest_cota else None
+    cota_cm = latest_cota["cota_cm"] if latest_cota else None
+    vazao_m3s = latest_vazao["vazao_m3s"] if latest_vazao else None
+
+    try:
+        latest_dt = datetime.strptime(latest_any["ts"], "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        latest_dt = None
+
+    chuva_24h = 0.0
+    chuva_48h = 0.0
+    cota_6h_ago = None
+
+    for p in parsed:
+        try:
+            dt = datetime.strptime(p["ts"], "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            continue
+        age_h = (latest_dt - dt).total_seconds() / 3600.0 if latest_dt else 0.0
+        if p["chuva_mm"] is not None and p["chuva_mm"] > 0:
+            if age_h <= 24.0:
+                chuva_24h += p["chuva_mm"]
+            if age_h <= 48.0:
+                chuva_48h += p["chuva_mm"]
+        if p["cota_cm"] is not None and 5.0 <= age_h <= 7.5:
+            cota_6h_ago = p["cota_cm"]
+
+    trend_cm_6h = None
+    trend_label = "steady"
+    if cota_cm is not None and cota_6h_ago is not None:
+        trend_cm_6h = round(cota_cm - cota_6h_ago, 1)
+        if trend_cm_6h >= 3.0:
+            trend_label = "rising"
+        elif trend_cm_6h <= -3.0:
+            trend_label = "falling"
+
+    hourly: dict[str, dict[str, Any]] = {}
+    for p in parsed:
+        hour_key = p["ts"][:13] + ":00"
+        cur = hourly.get(hour_key)
+        if cur is None:
+            hourly[hour_key] = {
+                "ts": hour_key,
+                "cota_m": p["cota_m"],
+                "vazao_m3s": p["vazao_m3s"],
+                "chuva_mm": p["chuva_mm"] or 0.0,
+            }
+        else:
+            if p["cota_m"] is not None:
+                cur["cota_m"] = p["cota_m"]
+            if p["vazao_m3s"] is not None:
+                cur["vazao_m3s"] = p["vazao_m3s"]
+            if p["chuva_mm"] is not None:
+                cur["chuva_mm"] = round(cur["chuva_mm"] + p["chuva_mm"], 2)
+
+    series = list(hourly.values())[-48:]
+    flood = classify_flood(vazao_m3s, cota_m, round(chuva_24h, 1), meta)
+
+    return {
+        "gauge_id": gid,
+        "timestamp": latest_any["ts"],
+        "cota_cm": cota_cm,
+        "cota_m": cota_m,
+        "vazao_m3s": vazao_m3s,
+        "chuva_24h_mm": round(chuva_24h, 1),
+        "chuva_48h_mm": round(chuva_48h, 1),
+        "cota_trend_cm_6h": trend_cm_6h,
+        "trend": trend_label,
+        "n_readings_48h": len(parsed),
+        "series": series,
+        **flood,
+    }
+
+
+def build_overview_payload(
+    metadata: dict[str, dict[str, Any]],
+    station_info: dict[str, dict[str, Any]],
+    live_snapshot: dict[str, Any],
+) -> dict[str, Any]:
+    """Assemble the /api/overview JSON payload sorted by flood severity."""
+    live_stations = live_snapshot.get("stations", {})
+    rows: list[dict[str, Any]] = []
+
+    for gid, meta in metadata.items():
+        info = station_info.get(gid, {})
+        live = live_stations.get(gid)
+        stats = meta.get("stats") or {}
+
+        rows.append(
+            {
+                "gauge_id": gid,
+                "gauge_name": meta["gauge_name"],
+                "gauge_region": meta["gauge_region"],
+                "gauge_lat": meta["gauge_lat"],
+                "gauge_lon": meta["gauge_lon"],
+                "area_km2": meta["area_km2"],
+                "elev_gauge_m": meta.get("elev_gauge_m"),
+                "bankfull_depth_m": meta.get("bankfull_depth_m", 2.5),
+                "bbox": meta["bbox"],
+                "rio_nome": info.get("rio_nome") or "",
+                "municipio_nome": info.get("municipio_nome") or "",
+                "uf": info.get("uf") or "",
+                "operadora": info.get("operadora") or "",
+                "q50": stats.get("q50"),
+                "q90": stats.get("q90"),
+                "q_bankfull": stats.get("q_bankfull"),
+                "q10_yr": stats.get("q10_yr"),
+                "has_live": live is not None,
+                "severity": live["severity"] if live else "offline",
+                "severity_rank": live["severity_rank"] if live else -1,
+                "return_period_label": live["return_period_label"] if live else "No telemetry",
+                "timestamp": live["timestamp"] if live else None,
+                "cota_m": live["cota_m"] if live else None,
+                "vazao_m3s": live["vazao_m3s"] if live else None,
+                "chuva_24h_mm": live["chuva_24h_mm"] if live else None,
+                "trend": live["trend"] if live else None,
+                "cota_trend_cm_6h": live["cota_trend_cm_6h"] if live else None,
+                "q_ratio_bankfull": live["q_ratio_bankfull"] if live else None,
+                "hand_water_level_m": (
+                    live["hand_water_level_m"]
+                    if live
+                    else round(meta.get("bankfull_depth_m", 2.5) * 0.45, 2)
+                ),
+                "overbank_depth_m": live["overbank_depth_m"] if live else 0.0,
+            }
+        )
+
+    rows.sort(
+        key=lambda x: (
+            x["severity_rank"],
+            x["q_ratio_bankfull"] if x["q_ratio_bankfull"] is not None else -1.0,
+            x["chuva_24h_mm"] if x["chuva_24h_mm"] is not None else -1.0,
+        ),
+        reverse=True,
+    )
+
+    return {
+        "fetched_at_utc": live_snapshot.get("fetched_at_utc"),
+        "refresh_mode": live_snapshot.get("refresh_mode", "telemetric"),
+        "stations_polled": live_snapshot.get("stations_polled"),
+        "total_catchments": len(metadata),
+        "live_telemetric_count": len(live_stations),
+        "severity_counts": live_snapshot.get("severity_counts", {}),
+        "catchments": rows,
+    }
+
+
+async def authenticate_ana(
+    identificador: str = "",
+    senha: str = "",
+    fallback_token: str = "",
+) -> str:
+    """Obtain a fresh ANA HidroWebService Bearer JWT via OAuth (preferred) or fallback token."""
+    from workers import fetch
+
+    ident = (identificador or "").strip()
+    pwd = (senha or "").strip()
+
+    if ident and pwd:
+        resp = await fetch(
+            f"{ANA_BASE}/OAUth/v1",
+            headers={
+                "Identificador": ident,
+                "Senha": pwd,
+                "Accept": "application/json",
+            },
+        )
+        if resp.status != 200:
+            raise PermissionError(f"ANA OAuth failed with HTTP {resp.status}")
+        payload = json.loads(await resp.text())
+        items = payload.get("items") or {}
+        tok = (
+            items.get("tokenautenticacao")
+            if isinstance(items, dict)
+            else (items[0].get("tokenautenticacao") if isinstance(items, list) and items else None)
+        )
+        if not tok:
+            raise PermissionError("ANA OAuth response did not include tokenautenticacao")
+        return str(tok).strip()
+
+    tok = (fallback_token or "").strip()
+    if tok.lower().startswith("bearer "):
+        tok = tok[7:].strip()
+    if tok:
+        return tok
+
+    raise PermissionError(
+        "Missing ANA credentials: set Worker secrets ANA_IDENTIFICADOR and ANA_SENHA."
+    )
+
+
+async def fetch_telemetric_batch(
+    sem: asyncio.Semaphore,
+    codes: list[str],
+    headers: dict[str, str],
+    range_str: str = "DIAS_2",
+) -> list[dict[str, Any]]:
+    from workers import fetch
+
+    qs = urlencode(
+        {
+            "Codigos_Estacoes": ",".join(codes),
+            "Tipo Filtro Data": "DATA_LEITURA",
+            "Range Intervalo de busca": range_str,
+        }
+    )
+    url = f"{ANA_BASE}/HidroinfoanaSerieTelemetricaAdotada/v2?{qs}"
+
+    async with sem:
+        for attempt in range(2):
+            try:
+                resp = await fetch(url, headers=headers)
+                if resp.status == 401:
+                    raise PermissionError("ANA API returned 401 Unauthorized")
+                if resp.status != 200:
+                    return []
+                data = json.loads(await resp.text())
+                return data.get("items") or []
+            except PermissionError:
+                raise
+            except Exception:
+                if attempt == 1:
+                    return []
+                await asyncio.sleep(0.4)
+        return []
+
+
+async def refresh_live_snapshot(
+    metadata: dict[str, dict[str, Any]],
+    station_info: dict[str, dict[str, Any]],
+    prev_snapshot: dict[str, Any] | None,
+    token: str,
+    mode: str = "telemetric",
+) -> dict[str, Any]:
+    """
+    Poll live ANA telemetric readings for CAMELS-BR gauges.
+    Default mode 'telemetric' makes ~41 batch requests (fits within Cloudflare's 50-subrequest Free tier).
+    """
+    t0 = time.monotonic()
+    all_ids = sorted(metadata.keys())
+    camels_set = set(all_ids)
+    prev_live_ids = set((prev_snapshot or {}).get("stations", {}).keys())
+
+    normalized_mode = (mode or "telemetric").strip().lower()
+    if normalized_mode == "live" and prev_live_ids:
+        target_ids = sorted(prev_live_ids & camels_set)
+    elif normalized_mode == "telemetric" and station_info:
+        tele_ids = {
+            gid
+            for gid, info in station_info.items()
+            if info.get("telemetrica") and info.get("operando", True)
+        }
+        target_ids = sorted((tele_ids | prev_live_ids) & camels_set)
+    else:
+        normalized_mode = "all"
+        target_ids = all_ids
+
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    batches = [target_ids[i : i + 10] for i in range(0, len(target_ids), 10)]
+
+    # Workers allow up to 6 simultaneous outbound connections per invocation
+    sem = asyncio.Semaphore(6)
+    batch_results = await asyncio.gather(
+        *(fetch_telemetric_batch(sem, batch, headers, "DIAS_2") for batch in batches)
+    )
+
+    by_station: dict[str, list[dict[str, Any]]] = {}
+    total_rows = 0
+    for items in batch_results:
+        total_rows += len(items)
+        for it in items:
+            cid = str(it.get("codigoestacao") or "").strip()
+            if cid in metadata:
+                by_station.setdefault(cid, []).append(it)
+
+    stations_live: dict[str, dict[str, Any]] = {}
+    counts = {"severe": 0, "flood": 0, "attention": 0, "normal": 0}
+    for gid, rows in by_station.items():
+        summary = summarize_station_series(gid, rows, metadata[gid])
+        if summary:
+            stations_live[gid] = summary
+            counts[summary["severity"]] = counts.get(summary["severity"], 0) + 1
+
+    elapsed = round(time.monotonic() - t0, 2)
+    return {
+        "fetched_at_utc": datetime.now(timezone.utc).isoformat(),
+        "refresh_mode": normalized_mode,
+        "requests_made": len(batches),
+        "stations_polled": len(target_ids),
+        "elapsed_seconds": elapsed,
+        "total_camels_catchments": len(all_ids),
+        "live_telemetric_count": len(stations_live),
+        "total_raw_readings": total_rows,
+        "severity_counts": counts,
+        "stations": stations_live,
+    }

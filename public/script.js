@@ -1,0 +1,1208 @@
+/* Brazil Live Flood Map — CAMELS-BR × ANA HidroWebService × Real DEM/HAND */
+
+const t = (key, vars) => window.I18N.t(key, vars);
+const fmtNum = (val, dec = 1) => window.I18N.fmtNum(val, dec);
+const fmtDate = (iso) => window.I18N.fmtDate(iso);
+
+const STATE = {
+  overview: null,
+  catchmentsById: new Map(),
+  geojsonData: null,
+  filter: "live",
+  searchQuery: "",
+  selectedId: null,
+  detail: null,
+  handGrid: null, // Uint16Array in cm (65535 = outside catchment mask)
+  waterLevelM: 3.0,
+  liveWaterLevelM: 3.0,
+  fullRelief: false,
+  customTransect: null, // { pointA: [lat, lon], pointB: [lat, lon] }
+  basemap: "light",
+};
+
+// Leaflet layers & handles
+let map;
+let tileLayers = {};
+let overviewGeoLayer = null;
+let overviewMarkersLayer = null;
+let handImageOverlay = null;
+let selectedBoundaryLayer = null;
+let streamsLayer = null;
+let gaugeMarker = null;
+let transectLine = null;
+let handleA = null;
+let handleB = null;
+
+// Reusable offscreen canvas for 60 FPS HAND flood rendering
+const handCanvas = document.createElement("canvas");
+const handCtx = handCanvas.getContext("2d");
+
+const SEVERITY_STYLE = {
+  severe: { fill: "#b91c1c", stroke: "#7f1d1d" },
+  flood: { fill: "#d93b30", stroke: "#991b1b" },
+  attention: { fill: "#f59e0b", stroke: "#b45309" },
+  normal: { fill: "#428352", stroke: "#2e643c" },
+  offline: { fill: "#94a3b8", stroke: "#64748b" },
+};
+
+function severityLabel(sev) {
+  return t(`severity.${sev || "offline"}`);
+}
+
+// --- Bootstrap ---
+document.addEventListener("DOMContentLoaded", () => {
+  window.I18N.init();
+  initDialogLightDismissFallback();
+  initMap();
+  bindUI();
+  window.I18N.onChange(onLanguageChange);
+  loadInitialData();
+});
+
+function onLanguageChange() {
+  updateHeaderKPIs();
+  renderBasinList();
+  renderOverviewLayers();
+  if (STATE.detail) {
+    updateSelectedBasinStaticLabels(STATE.detail);
+    updateGaugeMarkerTooltip(STATE.detail.meta);
+    updateDynamicFloodVisuals();
+    renderHydrographAndBaselines(STATE.detail);
+  }
+}
+
+function initDialogLightDismissFallback() {
+  if (!("closedBy" in HTMLDialogElement.prototype)) {
+    const outside = (e, dialog) => {
+      const r = dialog.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    for (const dialog of document.querySelectorAll('dialog[closedby="any"]')) {
+      let pressedOutside = false;
+      dialog.addEventListener("pointerdown", (e) => {
+        pressedOutside = outside(e, dialog);
+      });
+      dialog.addEventListener("pointerup", (e) => {
+        if (pressedOutside && outside(e, dialog)) dialog.close();
+      });
+    }
+  }
+}
+
+function initMap() {
+  map = L.map("map", {
+    center: [-15.5, -51.5],
+    zoom: 4,
+    preferCanvas: true,
+    zoomControl: true,
+  });
+
+  tileLayers = {
+    light: L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png?key=cb1_28w3_1_91e338b49cc6497d9db8b8f6", {
+      attribution: "&copy; OpenStreetMap &copy; CARTO · DEM: AWS Terrarium · ANA &amp; CAMELS-BR",
+      maxZoom: 18,
+    }),
+    terrain: L.tileLayer("https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", {
+      attribution: "&copy; OpenStreetMap &copy; OpenTopoMap · ANA &amp; CAMELS-BR",
+      maxZoom: 17,
+    }),
+    satellite: L.tileLayer(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      {
+        attribution: "Tiles &copy; Esri · ANA &amp; CAMELS-BR",
+        maxZoom: 18,
+      }
+    ),
+  };
+
+  tileLayers.light.addTo(map);
+  overviewMarkersLayer = L.layerGroup().addTo(map);
+
+  // Keep Leaflet tiles synced cleanly across responsive layout resizes
+  const mapEl = document.getElementById("map");
+  if (typeof ResizeObserver !== "undefined" && mapEl) {
+    new ResizeObserver(() => map.invalidateSize({ animate: false })).observe(mapEl);
+  }
+}
+
+function bindUI() {
+  // Language switcher (PT | EN)
+  document.querySelectorAll(".seg-btn[data-lang]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      window.I18N.setLang(btn.dataset.lang);
+    });
+  });
+
+  // KPI filter pills
+  document.querySelectorAll(".kpi-pill").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      STATE.filter = btn.dataset.filter;
+      document.querySelectorAll(".kpi-pill").forEach((b) => {
+        b.setAttribute("aria-pressed", String(b === btn));
+      });
+      renderBasinList();
+      renderOverviewLayers();
+    });
+  });
+
+  // Search box
+  document.getElementById("basin-search").addEventListener("input", (e) => {
+    STATE.searchQuery = e.target.value.trim().toLowerCase();
+    renderBasinList();
+  });
+
+  // All Brazil overview button
+  document.getElementById("btn-overview").addEventListener("click", () => {
+    clearSelectedBasinView();
+    map.flyTo([-15.5, -51.5], 4, { duration: 0.9 });
+  });
+
+  // Basemap switcher
+  document.querySelectorAll(".seg-btn[data-basemap]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.basemap;
+      if (target === STATE.basemap) return;
+      map.removeLayer(tileLayers[STATE.basemap]);
+      tileLayers[target].addTo(map);
+      STATE.basemap = target;
+      document.querySelectorAll(".seg-btn[data-basemap]").forEach((b) => {
+        b.classList.toggle("active", b === btn);
+      });
+    });
+  });
+
+  // Overlay toggles
+  document.getElementById("toggle-terrain").addEventListener("change", () => renderHandOverlay());
+  document.getElementById("toggle-streams").addEventListener("change", (e) => {
+    if (!streamsLayer) return;
+    if (e.target.checked) streamsLayer.addTo(map);
+    else map.removeLayer(streamsLayer);
+  });
+  document.getElementById("toggle-transect").addEventListener("change", (e) => {
+    setTransectVisibility(e.target.checked);
+  });
+
+  document.getElementById("btn-fit-basin").addEventListener("click", () => {
+    if (STATE.detail?.hand?.bounds) {
+      const [s, w, n, e] = STATE.detail.hand.bounds;
+      map.flyToBounds(
+        [
+          [s, w],
+          [n, e],
+        ],
+        { padding: [26, 26], duration: 0.7 }
+      );
+    }
+  });
+
+  // Stage / Flood depth slider (60 FPS client-side update!)
+  const slider = document.getElementById("stage-slider");
+  slider.addEventListener("input", (e) => {
+    STATE.waterLevelM = parseFloat(e.target.value);
+    updateDynamicFloodVisuals();
+  });
+
+  document.getElementById("btn-reset-live").addEventListener("click", () => {
+    STATE.waterLevelM = STATE.liveWaterLevelM;
+    slider.value = String(STATE.waterLevelM);
+    updateDynamicFloodVisuals();
+  });
+
+  // Full relief vs valley zoom toggle
+  document.getElementById("btn-zoom-relief").addEventListener("click", (e) => {
+    STATE.fullRelief = !STATE.fullRelief;
+    e.currentTarget.setAttribute("aria-pressed", String(STATE.fullRelief));
+    renderCrossSection();
+  });
+}
+
+// --- Data Loading ---
+async function loadInitialData() {
+  setMapLoading(true, t("map.loadingInitial"));
+  try {
+    const [ovResp, geoResp] = await Promise.all([
+      fetch("/api/overview"),
+      fetch("/data/catchments_simplified.geojson"),
+    ]);
+    if (!ovResp.ok) throw new Error("Failed to load overview");
+    STATE.overview = await ovResp.json();
+    STATE.catchmentsById = new Map(STATE.overview.catchments.map((c) => [c.gauge_id, c]));
+
+    if (geoResp.ok) {
+      STATE.geojsonData = await geoResp.json();
+    }
+
+    updateHeaderKPIs();
+    renderOverviewLayers();
+    renderBasinList();
+
+    // Auto-select the #1 currently flooded catchment so the user sees live flooding right away
+    const topFlood = STATE.overview.catchments.find(
+      (c) => c.severity === "severe" || c.severity === "flood"
+    );
+    const initial = topFlood || STATE.overview.catchments[0];
+    if (initial) {
+      await selectBasin(initial.gauge_id);
+    }
+  } catch (err) {
+    console.error(err);
+    document.getElementById("snapshot-time").textContent = t("topbar.errorSnapshot");
+  } finally {
+    setMapLoading(false);
+  }
+}
+
+function updateHeaderKPIs() {
+  const ov = STATE.overview;
+  if (!ov) return;
+  const counts = ov.severity_counts || {};
+  const floodTotal = (counts.severe || 0) + (counts.flood || 0);
+  document.getElementById("kpi-flood-count").textContent = String(floodTotal);
+  document.getElementById("kpi-attention-count").textContent = String(counts.attention || 0);
+  document.getElementById("kpi-live-count").textContent = String(ov.live_telemetric_count || 0);
+  document.getElementById("kpi-total-count").textContent = String(ov.total_catchments || 897);
+
+  if (ov.fetched_at_utc) {
+    document.getElementById("snapshot-time").textContent = t("topbar.snapshotMeta", {
+      date: fmtDate(ov.fetched_at_utc),
+    });
+  }
+}
+
+function matchesActiveFilter(c) {
+  if (!c) return false;
+  if (c.gauge_id === STATE.selectedId) return true;
+  if (STATE.filter === "flood") return c.severity === "flood" || c.severity === "severe";
+  if (STATE.filter === "attention") return c.severity === "attention";
+  if (STATE.filter === "live") return Boolean(c.has_live);
+  return true;
+}
+
+// --- Overview Map Layers (Area-Sorted Nested Catchments + Live Markers) ---
+function renderOverviewLayers() {
+  if (!STATE.overview) return;
+  if (overviewGeoLayer) map.removeLayer(overviewGeoLayer);
+  overviewMarkersLayer.clearLayers();
+
+  if (STATE.geojsonData) {
+    // Filter to active KPI view and sort largest -> smallest area so smaller nested
+    // sub-basins are always drawn on top of enclosing downstream basins and stay clickable.
+    const visibleFeatures = STATE.geojsonData.features
+      .filter((f) => matchesActiveFilter(STATE.catchmentsById.get(f.properties.gauge_id)))
+      .sort((a, b) => {
+        const ca = STATE.catchmentsById.get(a.properties.gauge_id);
+        const cb = STATE.catchmentsById.get(b.properties.gauge_id);
+        const areaA = ca?.area_km2 ?? a.properties.area_km2 ?? 0;
+        const areaB = cb?.area_km2 ?? b.properties.area_km2 ?? 0;
+        return areaB - areaA;
+      });
+
+    overviewGeoLayer = L.geoJSON(
+      { type: "FeatureCollection", features: visibleFeatures },
+      {
+        style: (feature) => styleOverviewFeature(feature.properties.gauge_id),
+        onEachFeature: (feature, layer) => {
+          const gid = feature.properties.gauge_id;
+          layer.on({
+            click: () => selectBasin(gid),
+            mouseover: (e) => {
+              const c = STATE.catchmentsById.get(gid);
+              if (!c) return;
+              const isMega = (c.area_km2 || 0) >= 50000;
+              e.target.setStyle({ weight: 2.2, fillOpacity: isMega ? 0.22 : 0.38 });
+              e.target
+                .bindTooltip(buildTooltipHtml(c), { sticky: true, direction: "top" })
+                .openTooltip();
+            },
+            mouseout: (e) => {
+              overviewGeoLayer.resetStyle(e.target);
+            },
+          });
+        },
+      }
+    ).addTo(map);
+  }
+
+  for (const c of STATE.overview.catchments) {
+    if (!c.has_live || !matchesActiveFilter(c)) continue;
+    const isFlood = c.severity === "flood" || c.severity === "severe";
+    const isAttn = c.severity === "attention";
+    const col = SEVERITY_STYLE[c.severity] || SEVERITY_STYLE.normal;
+
+    const marker = L.circleMarker([c.gauge_lat, c.gauge_lon], {
+      radius: isFlood ? 7 : isAttn ? 5 : 3.5,
+      color: "#ffffff",
+      weight: isFlood ? 2.2 : 1.2,
+      fillColor: col.fill,
+      fillOpacity: isFlood ? 0.96 : isAttn ? 0.85 : 0.65,
+    });
+    marker.bindTooltip(buildTooltipHtml(c), { direction: "top" });
+    marker.on("click", () => selectBasin(c.gauge_id));
+    marker.addTo(overviewMarkersLayer);
+  }
+
+  if (selectedBoundaryLayer) selectedBoundaryLayer.bringToFront();
+}
+
+function styleOverviewFeature(gid) {
+  const c = STATE.catchmentsById.get(gid);
+  const sev = c?.severity || "offline";
+  const isSelected = gid === STATE.selectedId;
+  const area = c?.area_km2 || 0;
+  // Scale down fill opacity on large downstream basins so nested sub-basins stay crisp
+  const sizeScale = area >= 100000 ? 0.28 : area >= 30000 ? 0.5 : area >= 10000 ? 0.75 : 1.0;
+
+  if (isSelected) {
+    return { color: "#111827", weight: 2, fillOpacity: 0.02, fillColor: "#ffffff" };
+  }
+  if (sev === "severe" || sev === "flood") {
+    return { color: "#b91c1c", weight: 1.5, fillColor: "#ef4444", fillOpacity: Number((0.30 * sizeScale).toFixed(2)) };
+  }
+  if (sev === "attention") {
+    return { color: "#d97706", weight: 1.0, fillColor: "#f59e0b", fillOpacity: Number((0.18 * sizeScale).toFixed(2)) };
+  }
+  if (sev === "normal") {
+    return { color: "#428352", weight: 0.7, fillColor: "#6ba379", fillOpacity: Number((0.08 * sizeScale).toFixed(2)) };
+  }
+  return { color: "#94a3b8", weight: 0.45, fillColor: "#cbd5e1", fillOpacity: Number((0.04 * sizeScale).toFixed(2)) };
+}
+
+function refreshOverviewLayerStyles() {
+  if (overviewGeoLayer) {
+    overviewGeoLayer.setStyle((f) => styleOverviewFeature(f.properties.gauge_id));
+  }
+}
+
+function buildTooltipHtml(c) {
+  const river = c.rio_nome ? `${escapeHtml(c.rio_nome)} · ` : "";
+  const loc = c.municipio_nome ? `${escapeHtml(c.municipio_nome)}/${escapeHtml(c.uf)}` : c.gauge_region;
+  const qStr = c.vazao_m3s != null ? `Q = ${fmtNum(c.vazao_m3s, 1)} m³/s` : t("map.noDischarge");
+  const cotaStr = c.cota_m != null ? t("map.cotaLabel", { m: fmtNum(c.cota_m, 2) }) : "";
+  return `
+    <strong>${escapeHtml(c.gauge_name)}</strong> (${c.gauge_id})<br>
+    <span>${river}${loc}</span><br>
+    <span>${escapeHtml(severityLabel(c.severity))} · ${qStr}${cotaStr ? " · " + cotaStr : ""}</span>
+  `;
+}
+
+// --- Sidebar Basin List ---
+function renderBasinList() {
+  if (!STATE.overview) return;
+  const ul = document.getElementById("basin-list");
+  const q = STATE.searchQuery;
+
+  const filtered = STATE.overview.catchments.filter((c) => {
+    if (STATE.filter === "flood" && c.severity !== "flood" && c.severity !== "severe") return false;
+    if (STATE.filter === "attention" && c.severity !== "attention") return false;
+    if (STATE.filter === "live" && !c.has_live) return false;
+    if (q) {
+      const hay = `${c.gauge_id} ${c.gauge_name} ${c.rio_nome} ${c.municipio_nome} ${c.uf} ${c.gauge_region}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  document.getElementById("list-count").textContent =
+    filtered.length === 1 ? t("sidebar.countOne") : t("sidebar.countMany", { n: filtered.length });
+
+  const slice = filtered.slice(0, 160);
+  const frag = document.createDocumentFragment();
+
+  for (const c of slice) {
+    const li = document.createElement("li");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `basin-item${c.gauge_id === STATE.selectedId ? " active" : ""}`;
+    btn.dataset.gid = c.gauge_id;
+
+    const trendArrow = c.trend === "rising" ? "↗" : c.trend === "falling" ? "↘" : "→";
+    const locStr = [c.rio_nome, c.municipio_nome ? `${c.municipio_nome}/${c.uf}` : c.gauge_region]
+      .filter(Boolean)
+      .join(" · ");
+
+    const rightStat =
+      c.q_ratio_bankfull != null
+        ? `${t("sidebar.bfShort", { pct: Math.round(c.q_ratio_bankfull * 100) })} ${trendArrow}`
+        : `${fmtNum(c.area_km2, 0)} km²`;
+
+    const leftStat =
+      c.vazao_m3s != null
+        ? `Q ${fmtNum(c.vazao_m3s, 1)} m³/s${c.cota_m != null ? ` · ${fmtNum(c.cota_m, 2)}m` : ""}`
+        : t("sidebar.qMedianPrefix", { q: c.q50 != null ? fmtNum(c.q50, 1) : "—" });
+
+    btn.innerHTML = `
+      <div class="basin-item-top">
+        <span class="basin-name">${escapeHtml(c.gauge_name)}</span>
+        <span class="severity-badge severity-${c.severity}">${escapeHtml(severityLabel(c.severity))}</span>
+      </div>
+      <div class="basin-loc">${escapeHtml(locStr)}</div>
+      <div class="basin-item-stats">
+        <span class="mono">${escapeHtml(leftStat)}</span>
+        <span class="mono">${escapeHtml(rightStat)}</span>
+      </div>
+    `;
+    btn.addEventListener("click", () => selectBasin(c.gauge_id));
+    li.appendChild(btn);
+    frag.appendChild(li);
+  }
+
+  ul.replaceChildren(frag);
+}
+
+// --- Select Basin & Compute/Display Real DEM/HAND Inundation ---
+function updateSelectedBasinStaticLabels(detail) {
+  const meta = detail.meta;
+  const info = detail.station_info || {};
+  const bankfull = meta.bankfull_depth_m || 2.5;
+  document.getElementById("map-basin-subtitle").textContent = `${meta.gauge_name} · ${
+    info.rio_nome || meta.gauge_region
+  }${info.municipio_nome ? ` (${info.municipio_nome}/${info.uf})` : ""}`;
+  document.getElementById("map-area-badge").textContent = t("map.areaBadge", {
+    area: fmtNum(meta.area_km2, 1),
+  });
+  document.getElementById("legend-bankfull-label").textContent = t("map.legend.gaugeBankfull", {
+    m: fmtNum(bankfull, 1),
+  });
+}
+
+async function selectBasin(gaugeId) {
+  STATE.selectedId = String(gaugeId);
+  STATE.customTransect = null;
+  STATE.fullRelief = false;
+  document.getElementById("btn-zoom-relief").setAttribute("aria-pressed", "false");
+  highlightActiveListItem();
+  refreshOverviewLayerStyles();
+
+  const summary = STATE.catchmentsById.get(STATE.selectedId);
+  if (summary) {
+    document.getElementById("map-basin-subtitle").textContent = `${summary.gauge_name} · ${
+      summary.rio_nome || summary.gauge_region
+    }${summary.municipio_nome ? ` (${summary.municipio_nome}/${summary.uf})` : ""}`;
+    document.getElementById("map-area-badge").textContent = t("map.areaBadge", {
+      area: fmtNum(summary.area_km2, 1),
+    });
+  }
+
+  setMapLoading(true, t("map.loadingBasin"));
+  try {
+    const resp = await fetch(`/api/catchment/${encodeURIComponent(STATE.selectedId)}/detail`);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const detail = await resp.json();
+    STATE.detail = detail;
+    STATE.handGrid = decodeUint16Base64(detail.hand.hand_u16_cm_b64);
+
+    const bankfull = detail.meta.bankfull_depth_m || 2.5;
+    const liveWl = detail.live?.hand_water_level_m ?? Number((bankfull * 0.45).toFixed(2));
+    STATE.liveWaterLevelM = liveWl;
+    STATE.waterLevelM = liveWl;
+
+    const slider = document.getElementById("stage-slider");
+    const maxSlider = Math.max(12, Math.min(45, Math.ceil(bankfull * 3.5)));
+    slider.max = String(maxSlider);
+    slider.value = String(Math.min(maxSlider, liveWl));
+
+    updateSelectedBasinStaticLabels(detail);
+    document.getElementById("btn-fit-basin").hidden = false;
+
+    mountBasinMapLayers(detail);
+    updateDynamicFloodVisuals();
+    renderHydrographAndBaselines(detail);
+  } catch (err) {
+    console.error("Basin detail error:", err);
+    document.getElementById("map-basin-subtitle").textContent = t("map.loadError");
+  } finally {
+    setMapLoading(false);
+  }
+}
+
+function clearSelectedBasinView() {
+  STATE.selectedId = null;
+  STATE.detail = null;
+  STATE.handGrid = null;
+  removeBasinMapLayers();
+  refreshOverviewLayerStyles();
+  highlightActiveListItem();
+  document.getElementById("btn-fit-basin").hidden = true;
+  document.getElementById("map-basin-subtitle").textContent = t("map.selectPrompt");
+  document.getElementById("map-area-badge").textContent = t("map.areaPlaceholder");
+  document.getElementById("legend-bankfull-label").textContent = t("map.legend.gaugeDefault");
+}
+
+function removeBasinMapLayers() {
+  if (handImageOverlay) {
+    map.removeLayer(handImageOverlay);
+    handImageOverlay = null;
+  }
+  if (selectedBoundaryLayer) {
+    map.removeLayer(selectedBoundaryLayer);
+    selectedBoundaryLayer = null;
+  }
+  if (streamsLayer) {
+    map.removeLayer(streamsLayer);
+    streamsLayer = null;
+  }
+  if (gaugeMarker) {
+    map.removeLayer(gaugeMarker);
+    gaugeMarker = null;
+  }
+  if (transectLine) {
+    map.removeLayer(transectLine);
+    transectLine = null;
+  }
+  if (handleA) {
+    map.removeLayer(handleA);
+    handleA = null;
+  }
+  if (handleB) {
+    map.removeLayer(handleB);
+    handleB = null;
+  }
+}
+
+function updateGaugeMarkerTooltip(meta) {
+  if (!gaugeMarker) return;
+  gaugeMarker.unbindTooltip();
+  gaugeMarker.bindTooltip(
+    t("map.gaugeTooltip", { id: meta.gauge_id, name: escapeHtml(meta.gauge_name) }),
+    { direction: "right", offset: [10, 0] }
+  );
+}
+
+function mountBasinMapLayers(detail) {
+  removeBasinMapLayers();
+  const hand = detail.hand;
+  const meta = detail.meta;
+  const [south, west, north, east] = hand.bounds;
+
+  selectedBoundaryLayer = L.geoJSON(hand.boundary_geojson, {
+    style: {
+      color: "#111827",
+      weight: 2.4,
+      fillOpacity: 0,
+    },
+    interactive: false,
+  }).addTo(map);
+
+  streamsLayer = L.layerGroup(
+    hand.streams.map((coords) =>
+      L.polyline(coords, {
+        color: "#2563eb",
+        weight: 1.8,
+        opacity: 0.82,
+        interactive: false,
+      })
+    )
+  );
+  if (document.getElementById("toggle-streams").checked) {
+    streamsLayer.addTo(map);
+  }
+
+  const gaugeIcon = L.divIcon({
+    className: "",
+    html: `<div class="ana-gauge-pin" title="${escapeHtml(meta.gauge_id)}"></div>`,
+    iconSize: [18, 18],
+    iconAnchor: [9, 9],
+  });
+  gaugeMarker = L.marker([meta.gauge_lat, meta.gauge_lon], {
+    icon: gaugeIcon,
+    zIndexOffset: 700,
+  }).addTo(map);
+  updateGaugeMarkerTooltip(meta);
+
+  const ptA = hand.transect.point_a;
+  const ptB = hand.transect.point_b;
+  transectLine = L.polyline([ptA, ptB], {
+    color: "#1f2937",
+    weight: 2,
+    dashArray: "6 5",
+    opacity: 0.9,
+  });
+
+  const iconA = L.divIcon({
+    className: "",
+    html: `<div class="transect-handle">A</div>`,
+    iconSize: [26, 26],
+    iconAnchor: [13, 13],
+  });
+  const iconB = L.divIcon({
+    className: "",
+    html: `<div class="transect-handle">A&prime;</div>`,
+    iconSize: [26, 26],
+    iconAnchor: [13, 13],
+  });
+
+  handleA = L.marker(ptA, { icon: iconA, draggable: true, zIndexOffset: 800 });
+  handleB = L.marker(ptB, { icon: iconB, draggable: true, zIndexOffset: 800 });
+
+  const onDragTransect = () => {
+    const a = handleA.getLatLng();
+    const b = handleB.getLatLng();
+    transectLine.setLatLngs([a, b]);
+    STATE.customTransect = { pointA: [a.lat, a.lng], pointB: [b.lat, b.lng] };
+    renderCrossSection();
+  };
+
+  handleA.on("drag", onDragTransect);
+  handleB.on("drag", onDragTransect);
+
+  if (document.getElementById("toggle-transect").checked) {
+    transectLine.addTo(map);
+    handleA.addTo(map);
+    handleB.addTo(map);
+  }
+
+  map.flyToBounds(
+    [
+      [south, west],
+      [north, east],
+    ],
+    { padding: [26, 26], duration: 0.85 }
+  );
+}
+
+function setTransectVisibility(visible) {
+  if (!transectLine || !handleA || !handleB) return;
+  if (visible) {
+    transectLine.addTo(map);
+    handleA.addTo(map);
+    handleB.addTo(map);
+  } else {
+    map.removeLayer(transectLine);
+    map.removeLayer(handleA);
+    map.removeLayer(handleB);
+  }
+}
+
+// --- 60 FPS Client-Side HAND Flood Inundation Canvas Renderer ---
+function renderHandOverlay() {
+  if (!STATE.detail || !STATE.handGrid) return { floodedPixels: 0, pct: 0, areaKm2: 0 };
+
+  const hand = STATE.detail.hand;
+  const w = hand.width;
+  const h = hand.height;
+  const showTerrain = document.getElementById("toggle-terrain").checked;
+  const wlCm = Math.round(STATE.waterLevelM * 100);
+  const maxHandCm = Math.max(1000, Math.round((hand.hand_p50_m || 25) * 240));
+
+  if (handCanvas.width !== w || handCanvas.height !== h) {
+    handCanvas.width = w;
+    handCanvas.height = h;
+  }
+
+  const imgData = handCtx.createImageData(w, h);
+  const px = imgData.data;
+  const grid = STATE.handGrid;
+
+  let floodedPixels = 0;
+  let totalValid = 0;
+
+  for (let i = 0; i < grid.length; i++) {
+    const v = grid[i];
+    if (v === 65535) continue;
+    totalValid++;
+    const off = i * 4;
+
+    if (v <= wlCm && wlCm > 0) {
+      floodedPixels++;
+      const depthNorm = Math.min(1, (wlCm - v) / Math.max(120, wlCm));
+      px[off] = Math.round(92 - depthNorm * 58);
+      px[off + 1] = Math.round(154 - depthNorm * 54);
+      px[off + 2] = Math.round(252 - depthNorm * 14);
+      px[off + 3] = Math.round(148 + depthNorm * 78);
+    } else if (showTerrain) {
+      const elevNorm = Math.min(1, (v - wlCm) / maxHandCm);
+      px[off] = Math.round(174 - elevNorm * 32);
+      px[off + 1] = Math.round(205 - elevNorm * 22);
+      px[off + 2] = Math.round(176 - elevNorm * 28);
+      px[off + 3] = Math.round(78 + elevNorm * 42);
+    }
+  }
+
+  handCtx.putImageData(imgData, 0, 0);
+  const dataUrl = handCanvas.toDataURL("image/png");
+  const [south, west, north, east] = hand.bounds;
+
+  if (!handImageOverlay) {
+    handImageOverlay = L.imageOverlay(
+      dataUrl,
+      [
+        [south, west],
+        [north, east],
+      ],
+      { opacity: 0.94, interactive: false }
+    ).addTo(map);
+  } else {
+    handImageOverlay.setUrl(dataUrl);
+  }
+
+  if (selectedBoundaryLayer) selectedBoundaryLayer.bringToFront();
+
+  const pct = totalValid > 0 ? (floodedPixels / totalValid) * 100 : 0;
+  const areaKm2 = (STATE.detail.meta.area_km2 * pct) / 100;
+  return { floodedPixels, pct, areaKm2 };
+}
+
+function updateDynamicFloodVisuals() {
+  if (!STATE.detail) return;
+  const stats = renderHandOverlay();
+  renderCrossSection();
+
+  const meta = STATE.detail.meta;
+  const live = STATE.detail.live;
+  const bankfull = meta.bankfull_depth_m || 2.5;
+  const wl = STATE.waterLevelM;
+  const isSimulated = Math.abs(wl - STATE.liveWaterLevelM) > 0.04;
+
+  document.getElementById("stage-readout").textContent = `${fmtNum(wl, 2)} m`;
+  const badge = document.getElementById("stage-mode-badge");
+  badge.textContent = isSimulated ? t("sim.modeSim") : live ? t("sim.modeLive") : t("sim.modeBaseline");
+  badge.className = `mode-pill ${isSimulated ? "mode-sim" : "mode-live"}`;
+  document.getElementById("btn-reset-live").hidden = !isSimulated;
+
+  document.getElementById("metric-flood-area").textContent = `${fmtNum(stats.areaKm2, 1)} km²`;
+  document.getElementById("metric-flood-pct").textContent = t("sim.pctOfBasin", {
+    pct: fmtNum(stats.pct, 1),
+  });
+
+  const overbank = wl - bankfull;
+  const obEl = document.getElementById("metric-overbank");
+  obEl.textContent = overbank > 0 ? `+${fmtNum(overbank, 2)} m` : `${fmtNum(overbank, 2)} m`;
+  obEl.style.color = overbank > 0 ? "var(--gauge-red)" : "var(--normal-green)";
+  document.getElementById("metric-bankfull").textContent = t("sim.bankfullSub", {
+    m: fmtNum(bankfull, 2),
+  });
+
+  if (live) {
+    document.getElementById("metric-discharge").textContent =
+      live.vazao_m3s != null ? `${fmtNum(live.vazao_m3s, 1)} m³/s` : "—";
+    document.getElementById("metric-q-ratio").textContent =
+      live.q_ratio_bankfull != null
+        ? t("sim.pctBankfullQ", { pct: Math.round(live.q_ratio_bankfull * 100) })
+        : window.I18N.tReturnPeriod(live.return_period_label);
+    document.getElementById("metric-cota").textContent =
+      live.cota_m != null ? `${fmtNum(live.cota_m, 2)} m` : "—";
+    document.getElementById("metric-rain").textContent = t("sim.rainSub", {
+      mm: fmtNum(live.chuva_24h_mm ?? 0, 1),
+    });
+  } else {
+    document.getElementById("metric-discharge").textContent =
+      meta.stats?.q50 != null ? `${fmtNum(meta.stats.q50, 1)} m³/s` : "—";
+    document.getElementById("metric-q-ratio").textContent = t("sim.medianFallback");
+    document.getElementById("metric-cota").textContent = "—";
+    document.getElementById("metric-rain").textContent = t("sim.offlineSub");
+  }
+}
+
+// --- Sample Real HAND Transect Client-Side (for draggable A–A') ---
+function getActiveTransectProfile() {
+  const hand = STATE.detail.hand;
+  if (!STATE.customTransect) {
+    return hand.transect;
+  }
+
+  const { pointA, pointB } = STATE.customTransect;
+  const [south, west, north, east] = hand.bounds;
+  const w = hand.width;
+  const h = hand.height;
+  const n = 120;
+
+  const rA = ((north - pointA[0]) / (north - south)) * (h - 1);
+  const cA = ((pointA[1] - west) / (east - west)) * (w - 1);
+  const rB = ((north - pointB[0]) / (north - south)) * (h - 1);
+  const cB = ((pointB[1] - west) / (east - west)) * (w - 1);
+
+  const vals = [];
+  for (let i = 0; i < n; i++) {
+    const tFrac = i / (n - 1);
+    const r = Math.max(0, Math.min(h - 1, Math.round(rA + (rB - rA) * tFrac)));
+    const c = Math.max(0, Math.min(w - 1, Math.round(cA + (cB - cA) * tFrac)));
+    const v = STATE.handGrid[r * w + c];
+    vals.push(v === 65535 ? null : v / 100);
+  }
+
+  const validVals = vals.filter((x) => x != null);
+  const fallback = validVals.length ? validVals[validVals.length - 1] : 0;
+  const handM = vals.map((x) => (x != null ? Number(x.toFixed(2)) : fallback));
+
+  let minIdx = 0;
+  for (let i = 1; i < handM.length; i++) {
+    if (handM[i] < handM[minIdx]) minIdx = i;
+  }
+
+  const midLat = ((pointA[0] + pointB[0]) / 2) * (Math.PI / 180);
+  const dLatKm = (pointB[0] - pointA[0]) * 110.57;
+  const dLonKm = (pointB[1] - pointA[1]) * 111.32 * Math.cos(midLat);
+  const totalLenKm = Math.max(0.2, Math.hypot(dLatKm, dLonKm));
+
+  const distKm = handM.map((_, i) =>
+    Number((((i - minIdx) / Math.max(1, n - 1)) * totalLenKm).toFixed(2))
+  );
+
+  return {
+    length_km: Number(totalLenKm.toFixed(2)),
+    dist_km: distKm,
+    hand_m: handM,
+  };
+}
+
+// --- Valley Cross-Section SVG (Directly modeled after example-of-user-interface.png) ---
+function renderCrossSection() {
+  if (!STATE.detail) return;
+  const svg = document.getElementById("cross-section-svg");
+  const tr = getActiveTransectProfile();
+  const bankfull = STATE.detail.meta.bankfull_depth_m || 2.5;
+  const wl = STATE.waterLevelM;
+  const liveCota = STATE.detail.live?.cota_m;
+
+  document.getElementById("transect-meta").textContent = t("cs.meta", {
+    km: fmtNum(tr.length_km, 1),
+    px: fmtNum(STATE.detail.hand.pixel_size_m, 0),
+    custom: STATE.customTransect ? t("cs.customSuffix") : "",
+  });
+
+  const W = 640;
+  const H = 270;
+  const padL = 48;
+  const padR = 22;
+  const padT = 22;
+  const padB = 34;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  const dists = tr.dist_km;
+  const heights = tr.hand_m;
+  const minX = dists[0];
+  const maxX = dists[dists.length - 1];
+  const xSpan = Math.max(0.1, maxX - minX);
+
+  const rawMaxH = Math.max(...heights, bankfull * 2, wl * 1.5);
+  const yMax = STATE.fullRelief
+    ? Math.max(20, Math.ceil(rawMaxH / 10) * 10)
+    : Math.max(15, Math.ceil(Math.max(bankfull * 3.4, wl * 2.3) / 5) * 5);
+
+  const sx = (d) => padL + ((d - minX) / xSpan) * plotW;
+  const sy = (h) => padT + plotH - (Math.min(h, yMax) / yMax) * plotH;
+
+  const terrainPts = dists.map((d, i) => [sx(d), sy(heights[i])]);
+  const terrainLinePath = terrainPts
+    .map(([x, y], i) => `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`)
+    .join(" ");
+  const terrainFillPath = `${terrainLinePath} L${sx(maxX).toFixed(1)},${sy(0).toFixed(1)} L${sx(minX).toFixed(
+    1
+  )},${sy(0).toFixed(1)} Z`;
+
+  const waterPolys = [];
+  const waterTopLines = [];
+  let seg = [];
+
+  for (let i = 0; i < dists.length; i++) {
+    const hVal = heights[i];
+    if (hVal < wl) {
+      if (seg.length === 0 && i > 0) {
+        const hPrev = heights[i - 1];
+        const frac = (hPrev - wl) / Math.max(0.001, hPrev - hVal);
+        const dCross = dists[i - 1] + (dists[i] - dists[i - 1]) * frac;
+        seg.push([sx(dCross), sy(wl)]);
+      }
+      seg.push([sx(dists[i]), sy(hVal)]);
+    } else if (seg.length > 0) {
+      const hPrev = heights[i - 1];
+      const frac = (wl - hPrev) / Math.max(0.001, hVal - hPrev);
+      const dCross = dists[i - 1] + (dists[i] - dists[i - 1]) * frac;
+      seg.push([sx(dCross), sy(wl)]);
+      finalizeWaterSeg(seg, sy(wl), waterPolys, waterTopLines);
+      seg = [];
+    }
+  }
+  if (seg.length > 1) {
+    finalizeWaterSeg(seg, sy(wl), waterPolys, waterTopLines);
+  }
+
+  let zeroIdx = 0;
+  for (let i = 1; i < dists.length; i++) {
+    if (Math.abs(dists[i]) < Math.abs(dists[zeroIdx])) zeroIdx = i;
+  }
+  const xZero = sx(dists[zeroIdx]);
+  const yWater = sy(wl);
+  const yThalweg = sy(heights[zeroIdx]);
+  const yBankfull = sy(bankfull);
+
+  const yStep = yMax <= 20 ? 5 : yMax <= 50 ? 10 : Math.ceil(yMax / 4 / 10) * 10;
+  let yTicksHtml = "";
+  for (let v = 0; v <= yMax; v += yStep) {
+    const y = sy(v);
+    yTicksHtml += `
+      <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#e5e7eb" stroke-width="1" />
+      <text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#6b7280" font-size="11" font-family="Inter, sans-serif">${v}m</text>
+    `;
+  }
+
+  const xLabels = [
+    { d: minX, txt: fmtNum(minX, 1) },
+    { d: minX / 2, txt: fmtNum(minX / 2, 1) },
+    { d: 0, txt: "0 km" },
+    { d: maxX / 2, txt: `+${fmtNum(maxX / 2, 1)}` },
+    { d: maxX, txt: `+${fmtNum(maxX, 1)}` },
+  ];
+  const xTicksHtml = xLabels
+    .map(
+      (tk) =>
+        `<text x="${sx(tk.d).toFixed(1)}" y="${H - 10}" text-anchor="middle" fill="#6b7280" font-size="11.5" font-family="JetBrains Mono, monospace">${tk.txt}</text>`
+    )
+    .join("");
+
+  const isSim = Math.abs(wl - STATE.liveWaterLevelM) > 0.04;
+  const stageCallout = isSim
+    ? t("cs.simCallout", { m: fmtNum(wl, 2) })
+    : liveCota != null && liveCota < 35
+    ? t("cs.cotaCallout", { cota: fmtNum(liveCota, 2), wl: fmtNum(wl, 1) })
+    : t("cs.handCallout", { wl: fmtNum(wl, 2) });
+
+  const calloutX = Math.max(padL + 82, Math.min(W - padR - 82, xZero));
+  const calloutY = Math.max(padT + 14, yWater - 12);
+
+  const svgTitle = escapeHtml(t("cs.svgTitle"));
+  const svgDesc = escapeHtml(
+    t("cs.svgDesc", { km: fmtNum(tr.length_km, 1), bf: fmtNum(bankfull, 1), wl: fmtNum(wl, 2) })
+  );
+  const bfText = escapeHtml(t("cs.bankfullLine", { m: fmtNum(bankfull, 1) }));
+
+  svg.innerHTML = `
+    <title id="cross-section-svg-title">${svgTitle}</title>
+    <desc id="cross-section-svg-desc">${svgDesc}</desc>
+    ${yTicksHtml}
+
+    ${waterPolys.map((p) => `<path d="${p}" fill="rgba(59, 120, 246, 0.34)" />`).join("")}
+    ${waterTopLines
+      .map(
+        ([x1, x2, y]) =>
+          `<line x1="${x1.toFixed(1)}" y1="${y.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y.toFixed(
+            1
+          )}" stroke="#3b78f6" stroke-width="2.4" stroke-linecap="round" />`
+      )
+      .join("")}
+
+    <path d="${terrainFillPath}" fill="#c9d8cb" fill-opacity="0.88" />
+    <path d="${terrainLinePath}" fill="none" stroke="#111827" stroke-width="2" stroke-linejoin="round" />
+
+    <line x1="${padL}" y1="${sy(0).toFixed(1)}" x2="${W - padR}" y2="${sy(0).toFixed(
+    1
+  )}" stroke="#111827" stroke-width="1.6" />
+
+    <line x1="${padL}" y1="${yBankfull.toFixed(1)}" x2="${W - padR}" y2="${yBankfull.toFixed(
+    1
+  )}" stroke="#d93b30" stroke-width="1.6" stroke-dasharray="6 5" />
+    <text x="${W - padR - 4}" y="${Math.max(padT + 12, yBankfull - 6).toFixed(
+    1
+  )}" text-anchor="end" fill="#d93b30" font-size="11.5" font-weight="600" font-family="Inter, sans-serif">${bfText}</text>
+
+    ${
+      wl > 0.05
+        ? `
+      <line x1="${xZero.toFixed(1)}" y1="${yWater.toFixed(1)}" x2="${xZero.toFixed(1)}" y2="${yThalweg.toFixed(
+            1
+          )}" stroke="#3b78f6" stroke-width="2.2" />
+      <circle cx="${xZero.toFixed(1)}" cy="${yWater.toFixed(1)}" r="5" fill="#3b78f6" stroke="#ffffff" stroke-width="1.6" />
+      <text x="${calloutX.toFixed(1)}" y="${calloutY.toFixed(
+            1
+          )}" text-anchor="middle" fill="#111827" font-size="12.5" font-weight="700" font-family="JetBrains Mono, monospace">${escapeHtml(
+            stageCallout
+          )}</text>
+    `
+        : ""
+    }
+
+    <text x="${padL + 4}" y="${padT + 10}" fill="#4b5563" font-size="11" font-weight="700">A</text>
+    <text x="${W - padR - 4}" y="${padT + 10}" text-anchor="end" fill="#4b5563" font-size="11" font-weight="700">A&prime;</text>
+
+    ${xTicksHtml}
+  `;
+}
+
+function finalizeWaterSeg(seg, yWater, polys, topLines) {
+  if (seg.length < 2) return;
+  const xStart = seg[0][0];
+  const xEnd = seg[seg.length - 1][0];
+  const bottom = seg.map(([x, y], i) => `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+  polys.push(`${bottom} L${xEnd.toFixed(1)},${yWater.toFixed(1)} L${xStart.toFixed(1)},${yWater.toFixed(1)} Z`);
+  topLines.push([xStart, xEnd, yWater]);
+}
+
+// --- Live 48h Hydrograph & CAMELS-BR Baselines ---
+function renderHydrographAndBaselines(detail) {
+  const meta = detail.meta;
+  const info = detail.station_info || {};
+  const live = detail.live;
+  const stats = meta.stats || {};
+
+  const sev = live?.severity || "offline";
+  const badge = document.getElementById("severity-badge");
+  badge.className = `severity-badge severity-${sev}`;
+  badge.textContent = live
+    ? `${severityLabel(sev)} · ${window.I18N.tReturnPeriod(live.return_period_label)}`
+    : t("severity.offline");
+
+  document.getElementById("hydrograph-subtitle").textContent = live
+    ? t("hydro.subtitleLive", { ts: live.timestamp, n: live.n_readings_48h })
+    : t("hydro.subtitleOffline");
+
+  const svg = document.getElementById("hydrograph-svg");
+  const series = (live?.series || []).filter((p) => p.vazao_m3s != null || p.cota_m != null);
+
+  if (series.length >= 2) {
+    const useQ = series.some((p) => p.vazao_m3s != null);
+    const vals = series.map((p) => (useQ ? p.vazao_m3s : p.cota_m)).filter((v) => v != null);
+    const rains = series.map((p) => p.chuva_mm || 0);
+    const maxV = Math.max(...vals, useQ && stats.q_bankfull ? stats.q_bankfull * 1.15 : 1) * 1.08;
+    const minV = Math.min(...vals) * 0.85;
+    const vSpan = Math.max(0.5, maxV - minV);
+    const maxRain = Math.max(5, ...rains);
+
+    const W = 560;
+    const H = 145;
+    const pL = 50;
+    const pR = 16;
+    const pT = 18;
+    const pB = 24;
+    const pw = W - pL - pR;
+    const ph = H - pT - pB;
+
+    const sx = (i) => pL + (i / (series.length - 1)) * pw;
+    const sy = (v) => pT + ph - ((v - minV) / vSpan) * ph;
+
+    const barW = Math.max(3, pw / series.length - 2);
+    const rainBars = series
+      .map((p, i) => {
+        const r = p.chuva_mm || 0;
+        if (r <= 0) return "";
+        const bh = (r / maxRain) * (ph * 0.45);
+        return `<rect x="${(sx(i) - barW / 2).toFixed(1)}" y="${(pT + ph - bh).toFixed(1)}" width="${barW.toFixed(
+          1
+        )}" height="${bh.toFixed(1)}" rx="1.5" fill="rgba(59, 120, 246, 0.28)" />`;
+      })
+      .join("");
+
+    const pts = series
+      .map((p, i) => {
+        const v = useQ ? p.vazao_m3s : p.cota_m;
+        return v == null ? null : [sx(i), sy(v)];
+      })
+      .filter(Boolean);
+
+    const lineD = pts.map(([x, y], i) => `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+    const areaD = `${lineD} L${pts[pts.length - 1][0].toFixed(1)},${(pT + ph).toFixed(1)} L${pts[0][0].toFixed(
+      1
+    )},${(pT + ph).toFixed(1)} Z`;
+
+    const bfLine =
+      useQ && stats.q_bankfull && stats.q_bankfull <= maxV && stats.q_bankfull >= minV
+        ? `<line x1="${pL}" y1="${sy(stats.q_bankfull).toFixed(1)}" x2="${W - pR}" y2="${sy(
+            stats.q_bankfull
+          ).toFixed(1)}" stroke="#d93b30" stroke-width="1.3" stroke-dasharray="5 4" />
+           <text x="${W - pR - 2}" y="${(sy(stats.q_bankfull) - 4).toFixed(
+             1
+           )}" text-anchor="end" fill="#d93b30" font-size="10" font-weight="600">${escapeHtml(
+             t("hydro.bankfullQ", { q: fmtNum(stats.q_bankfull, 1) })
+           )}</text>`
+        : "";
+
+    const firstLbl = series[0].ts.slice(5, 16);
+    const lastLbl = series[series.length - 1].ts.slice(5, 16);
+
+    svg.innerHTML = `
+      <line x1="${pL}" y1="${pT}" x2="${W - pR}" y2="${pT}" stroke="#e5e7eb" />
+      <line x1="${pL}" y1="${pT + ph}" x2="${W - pR}" y2="${pT + ph}" stroke="#cbd5e1" />
+      ${rainBars}
+      <path d="${areaD}" fill="rgba(59, 120, 246, 0.14)" />
+      <path d="${lineD}" fill="none" stroke="#2563eb" stroke-width="2.2" stroke-linejoin="round" />
+      ${bfLine}
+      <circle cx="${pts[pts.length - 1][0].toFixed(1)}" cy="${pts[pts.length - 1][1].toFixed(
+      1
+    )}" r="4" fill="#d93b30" stroke="#ffffff" stroke-width="1.5" />
+      <text x="${pL - 6}" y="${pT + 4}" text-anchor="end" fill="#6b7280" font-size="10" font-family="JetBrains Mono, monospace">${fmtNum(
+        maxV,
+        0
+      )}</text>
+      <text x="${pL - 6}" y="${pT + ph + 3}" text-anchor="end" fill="#6b7280" font-size="10" font-family="JetBrains Mono, monospace">${fmtNum(
+        minV,
+        0
+      )}</text>
+      <text x="${pL}" y="${pT - 5}" fill="#4b5563" font-size="10.5" font-weight="600">${escapeHtml(
+        useQ ? t("hydro.yDischarge") : t("hydro.yStage")
+      )}</text>
+      <text x="${pL}" y="${H - 6}" fill="#6b7280" font-size="10" font-family="JetBrains Mono, monospace">${firstLbl}</text>
+      <text x="${W - pR}" y="${H - 6}" text-anchor="end" fill="#6b7280" font-size="10" font-family="JetBrains Mono, monospace">${lastLbl}</text>
+    `;
+  } else {
+    svg.innerHTML = `
+      <text x="280" y="76" text-anchor="middle" fill="#6b7280" font-size="12" font-family="Inter, sans-serif">
+        ${escapeHtml(t("hydro.noLiveSeries", { id: meta.gauge_id }))}
+      </text>
+    `;
+  }
+
+  document.getElementById("baseline-years").textContent = stats.year_min
+    ? t("hydro.years", { min: stats.year_min, max: stats.year_max, n: stats.n_years || 0 })
+    : "—";
+
+  const liveQ = live?.vazao_m3s;
+  const thresholds = [
+    { key: "hydro.q50", val: stats.q50, isMedian: true },
+    { key: "hydro.q90", val: stats.q90, isMedian: false },
+    { key: "hydro.qbf", val: stats.q_bankfull, isMedian: false },
+    { key: "hydro.q10", val: stats.q10_yr, isMedian: false },
+  ];
+  document.getElementById("baseline-meter").innerHTML = thresholds
+    .map((th) => {
+      const exceeded = !th.isMedian && liveQ != null && th.val != null && liveQ >= th.val;
+      return `
+        <div class="base-chip${exceeded ? " exceeded" : ""}">
+          <span>${escapeHtml(t(th.key))}</span>
+          <strong>${th.val != null ? `${fmtNum(th.val, 1)} m³/s` : "—"}</strong>
+        </div>
+      `;
+    })
+    .join("");
+
+  const facts = [
+    [t("facts.code"), meta.gauge_id],
+    [t("facts.river"), info.rio_nome || "—"],
+    [t("facts.location"), info.municipio_nome ? `${info.municipio_nome} / ${info.uf}` : meta.gauge_region],
+    [t("facts.operator"), info.operadora || "ANA"],
+    [t("facts.elev"), meta.elev_gauge_m != null ? `${fmtNum(meta.elev_gauge_m, 0)} m` : "—"],
+    [t("facts.slope"), meta.slope_mean_m_km != null ? `${fmtNum(meta.slope_mean_m_km, 1)} m/km` : "—"],
+  ];
+  document.getElementById("station-facts").innerHTML = facts
+    .map(([k, v]) => `<div><dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd></div>`)
+    .join("");
+}
+
+// --- Helpers ---
+function highlightActiveListItem() {
+  document.querySelectorAll(".basin-item").forEach((el) => {
+    el.classList.toggle("active", el.dataset.gid === STATE.selectedId);
+  });
+}
+
+function setMapLoading(show, text) {
+  const el = document.getElementById("map-loading");
+  if (text) document.getElementById("map-loading-text").textContent = text;
+  el.hidden = !show;
+}
+
+function decodeUint16Base64(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return new Uint16Array(bytes.buffer);
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}

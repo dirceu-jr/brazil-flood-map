@@ -1,7 +1,8 @@
 """
 Offline preprocessing of CAMELS-BR v1.2 datasets into fast web-ready indices:
-  - data/catchments_metadata.json: flood thresholds (Q50, Q90, Q95, Q99, Q2yr, Q5yr, Q10yr, Qmax)
-  - data/catchments_simplified.geojson: simplified catchment boundaries for fast Leaflet overview
+  - public/data/catchments_metadata.json: flood thresholds (Q50, Q90, Q95, Q99, Q2yr, Q5yr, Q10yr, Qmax)
+  - public/data/catchments_simplified.geojson: simplified catchment boundaries for fast Leaflet overview
+  - public/data/boundaries/{gauge_id}.json: crisp per-catchment GeoJSON geometries for Worker HAND engine
 """
 
 from __future__ import annotations
@@ -17,8 +18,10 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parent.parent
 INPUT_DIR = ROOT / "input-data"
-DATA_DIR = ROOT / "data"
+DATA_DIR = ROOT / "public" / "data"
+BOUNDARIES_DIR = DATA_DIR / "boundaries"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
+BOUNDARIES_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def gumbel_return_period(annual_max: np.ndarray, return_period_years: float) -> float | None:
@@ -169,6 +172,16 @@ def main() -> None:
         }
         metadata[gid] = meta
 
+        # Crisp per-catchment boundary GeoJSON for Cloudflare Worker HAND computation
+        crisp = geom.simplify(0.0008, preserve_topology=True)
+        if crisp.is_empty:
+            crisp = geom
+        crisp_geojson = json.loads(gpd.GeoSeries([crisp]).to_json())["features"][0]["geometry"]
+        (BOUNDARIES_DIR / f"{gid}.json").write_text(
+            json.dumps(crisp_geojson, ensure_ascii=False, separators=(",", ":")),
+            encoding="utf-8",
+        )
+
         # Adaptive simplification: keep small basins detailed, simplify huge Amazon basins
         tol = 0.004 if area_km2 < 1000 else (0.008 if area_km2 < 15000 else 0.02)
         simp = geom.simplify(tol, preserve_topology=True)
@@ -201,6 +214,7 @@ def main() -> None:
 
     print(f"Wrote {meta_out} ({meta_out.stat().st_size / 1024:.1f} KB)")
     print(f"Wrote {geo_out} ({geo_out.stat().st_size / 1024:.1f} KB)")
+    print(f"Wrote {len(features)} per-catchment boundary files in {BOUNDARIES_DIR}")
 
 
 if __name__ == "__main__":
