@@ -3,15 +3,17 @@
   "name": "brazil-flood-map",
   "main": "src/entry.py",
   "compatibility_date": "2026-12-12",
-  "compatibility_flags": ["python_workers"],
-
+  "compatibility_flags": [
+    "python_workers"
+  ],
   // Serve frontend & static CAMELS-BR baseline data from ./public at the edge
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*"]
+    "run_worker_first": [
+      "/api/*"
+    ]
   },
-
   // R2 stores live ANA snapshots (written by Cron) and cached DEM/HAND grids
   "r2_buckets": [
     {
@@ -19,17 +21,16 @@
       "bucket_name": "brazil-flood-map-data"
     }
   ],
-
   // Automated ANA HidroWebService telemetry refresh (every 30 minutes)
   "triggers": {
-    "crons": ["*/30 * * * *"]
+    "crons": [
+      "*/30 * * * *"
+    ]
   },
-
   // Non-secret runtime config; configure ANA_IDENTIFICADOR and ANA_SENHA via `wrangler secret put`
   "vars": {
     "ANA_REFRESH_MODE": "telemetric"
   },
-
   // Structured logs and traces enabled for production observability
   "observability": {
     "enabled": true,
