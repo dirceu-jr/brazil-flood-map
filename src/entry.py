@@ -171,21 +171,24 @@ class Default(WorkerEntrypoint):
 
         return await self.env.ASSETS.fetch(request)
 
-    async def scheduled(self, controller: Any, env: Any, ctx: Any) -> None:
+    async def scheduled(
+        self, controller: Any, env: Any = None, ctx: Any = None
+    ) -> None:
         """Cron Trigger handler: authenticate with ANA OAuth and refresh live telemetry in R2."""
+        runtime_env = self.env if getattr(self, "env", None) is not None else env
         cron_expr = getattr(controller, "cron", "unknown")
-        mode = getattr(env, "ANA_REFRESH_MODE", "telemetric") or "telemetric"
+        mode = getattr(runtime_env, "ANA_REFRESH_MODE", "telemetric") or "telemetric"
         _log("info", "ana_cron_started", cron=cron_expr, mode=mode)
 
         try:
             token = await authenticate_ana(
-                identificador=getattr(env, "ANA_IDENTIFICADOR", ""),
-                senha=getattr(env, "ANA_SENHA", ""),
-                fallback_token=getattr(env, "ANA_TOKEN", ""),
+                identificador=getattr(runtime_env, "ANA_IDENTIFICADOR", ""),
+                senha=getattr(runtime_env, "ANA_SENHA", ""),
+                fallback_token=getattr(runtime_env, "ANA_TOKEN", ""),
             )
-            metadata = await _load_metadata(env)
-            station_info = await _load_station_info(env)
-            prev_snapshot, _ = await _load_live_snapshot(env)
+            metadata = await _load_metadata(runtime_env)
+            station_info = await _load_station_info(runtime_env)
+            prev_snapshot, _ = await _load_live_snapshot(runtime_env)
 
             snapshot = await refresh_live_snapshot(
                 metadata=metadata,
@@ -195,7 +198,7 @@ class Default(WorkerEntrypoint):
                 mode=mode,
             )
 
-            bucket = getattr(env, "FLOOD_DATA", None)
+            bucket = getattr(runtime_env, "FLOOD_DATA", None)
             if bucket is None:
                 raise RuntimeError("Missing R2 binding FLOOD_DATA")
 

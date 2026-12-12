@@ -22,12 +22,23 @@ TERRARIUM_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}
 
 
 def _to_py_bytes(buf: Any) -> bytes:
-    """Convert JS ArrayBuffer/Uint8Array (PyProxy) or Python buffer to bytes."""
+    """Convert JS ArrayBuffer/Uint8Array (PyProxy), memoryview, or Python bytes to bytes."""
     if isinstance(buf, bytes):
         return buf
     if hasattr(buf, "to_bytes"):
         return buf.to_bytes()
     return bytes(buf)
+
+
+async def _read_binary(obj: Any) -> bytes:
+    """Read raw bytes from either a workers.Response (`.bytes()`) or R2ObjectBody (`.arrayBuffer()`)."""
+    if hasattr(obj, "bytes") and callable(obj.bytes):
+        return _to_py_bytes(await obj.bytes())
+    if hasattr(obj, "arrayBuffer") and callable(obj.arrayBuffer):
+        return _to_py_bytes(await obj.arrayBuffer())
+    if hasattr(obj, "buffer") and callable(obj.buffer):
+        return _to_py_bytes(await obj.buffer())
+    raise TypeError(f"Unsupported binary response object: {type(obj).__name__}")
 
 
 def _iter_geojson_polygons(geom: dict[str, Any]) -> list[list[list[list[float]]]]:
@@ -113,7 +124,7 @@ async def fetch_terrarium_tile(
         try:
             cached = await r2_bucket.get(tile_key)
             if cached is not None:
-                raw = _to_py_bytes(await cached.arrayBuffer())
+                raw = await _read_binary(cached)
                 return decode_terrarium_png(raw)
         except Exception:
             pass
@@ -123,15 +134,15 @@ async def fetch_terrarium_tile(
         resp = await fetch(url)
         if resp.status != 200:
             raise RuntimeError(f"Terrarium tile {z}/{x}/{y} returned HTTP {resp.status}")
-        buf = await resp.arrayBuffer()
+        raw = await _read_binary(resp)
 
     if r2_bucket is not None:
         try:
-            await r2_bucket.put(tile_key, buf, httpMetadata={"contentType": "image/png"})
+            await r2_bucket.put(tile_key, raw, httpMetadata={"contentType": "image/png"})
         except Exception:
             pass
 
-    return decode_terrarium_png(_to_py_bytes(buf))
+    return decode_terrarium_png(raw)
 
 
 async def fetch_dem_for_geojson(
