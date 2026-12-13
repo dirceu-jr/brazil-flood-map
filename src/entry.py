@@ -23,7 +23,6 @@ from ana_client import (
 from hand_engine import get_or_compute_catchment_hand
 
 R2_LIVE_SNAPSHOT_KEY = "live/snapshot.json"
-R2_STATION_INFO_KEY = "live/station_info.json"
 DETAIL_PATH_RE = re.compile(r"^/api/catchment/([0-9A-Za-z_-]+)/detail$")
 
 
@@ -77,9 +76,6 @@ async def _load_live_snapshot(env: Any) -> tuple[dict[str, Any], str]:
 
 
 async def _load_station_info(env: Any) -> dict[str, dict[str, Any]]:
-    r2_info = await _load_r2_json(env, R2_STATION_INFO_KEY)
-    if isinstance(r2_info, dict) and r2_info:
-        return r2_info
     asset_info = await _load_asset_json(env, "/data/ana_station_info.json")
     return asset_info if isinstance(asset_info, dict) else {}
 
