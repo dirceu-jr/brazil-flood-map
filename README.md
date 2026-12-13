@@ -8,7 +8,8 @@ Interactive flood monitoring and inundation mapping web application for Brazil, 
 - **Automated ANA Telemetry via Cron Trigger:** A scheduled Worker (`*/30 * * * *`) authenticates automatically with ANA OAuth using Worker Secrets, polls active telemetric gauges (`HidroinfoanaSerieTelemetricaAdotada/v2`), classifies flood severity, and persists the latest snapshot to **Cloudflare R2** (`live/snapshot.json`). Manual UI refresh/token controls have been removed so credentials never touch the browser.
 - **Edge Static Assets (`public/`):** Frontend files (`index.html`, `style.css`, `script.js`, `i18n.js`) and baseline CAMELS-BR GeoJSON/metadata are served directly from Cloudflare's edge CDN with zero Worker invocations.
 - **Cloudflare-Ready 30 m DEM / HAND Engine:** Pure `NumPy` + `Pillow` (no `SciPy`, `GDAL`, `rasterio`, `geopandas`, or `shapely`) operating on pre-exported per-catchment GeoJSON boundaries (`public/data/boundaries/`), fetching AWS Open Data Terrarium tiles and caching both tiles and computed HAND grids in **R2**.
-- **Interactive Valley Cross-Section (A–A′) & Stage Simulator:** Drag endpoints **A** and **A′** on the Leaflet map to slice terrain and water depth across any valley, and drag the HAND water-level slider to simulate inundation extent (`km²` and `%`).
+- **Interactive Valley Cross-Section (A–A′) & Stage Simulator:** Drag endpoints **A** and **A′** on the Leaflet map to slice terrain and water depth across any valley, drag the HAND water-level slider to simulate inundation extent (`km²`, `%`, and estimated **WorldPop 2025** population at risk), and share direct links (`?basin=...&level=...&filter=...`).
+- **Live Auto-Refresh & Staleness Indicator:** Automatically polls `/api/overview` every 5 minutes while the tab is visible and surfaces an amber warning badge if the ANA snapshot is older than 90 minutes.
 - **Bilingual Interface:** Built-in `pt-BR` (default) and `en` language toggle (`public/i18n.js`).
 
 ## Project Structure
@@ -125,4 +126,5 @@ python3 scripts/precompute_hand.py --live-only
 - **CAMELS-BR v1.2:** Chagas et al. ([Zenodo](https://zenodo.org/records/15025488))
 - **ANA HidroWebService:** Agência Nacional de Águas e Saneamento Básico ([Swagger API](https://www.ana.gov.br/hidrowebservice/swagger-ui/index.html#/))
 - **Elevation Data:** [Mapzen / AWS Open Data Terrarium Elevation Tiles](https://registry.opendata.aws/terrain-tiles/)
+- **Population Data:** [WorldPop Global 2015–2030 (R2025A, Brazil 2025 1 km Constrained)](https://www.worldpop.org/)
 - **Project Notes:** [INITIAL-PROMPT.md](INITIAL-PROMPT.md) · [FUTURE-WORK.md](FUTURE-WORK.md)

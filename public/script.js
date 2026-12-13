@@ -4,6 +4,10 @@ const t = (key, vars) => window.I18N.t(key, vars);
 const fmtNum = (val, dec = 1) => window.I18N.fmtNum(val, dec);
 const fmtDate = (iso) => window.I18N.fmtDate(iso);
 
+const VALID_FILTERS = new Set(["flood", "attention", "live", "all"]);
+const AUTO_REFRESH_MS = 5 * 60 * 1000; // 5 minutes
+const STALE_THRESHOLD_MS = 90 * 60 * 1000; // 90 minutes
+
 const STATE = {
   overview: null,
   catchmentsById: new Map(),
@@ -18,6 +22,8 @@ const STATE = {
   fullRelief: false,
   customTransect: null, // { pointA: [lat, lon], pointB: [lat, lon] }
   basemap: "light",
+  lastOverviewFetchMs: 0,
+  isRefreshingOverview: false,
 };
 
 // Leaflet layers & handles
@@ -52,11 +58,12 @@ function severityLabel(sev) {
 // --- Bootstrap ---
 document.addEventListener("DOMContentLoaded", () => {
   window.I18N.init();
-  initDialogLightDismissFallback();
   initMap();
   bindUI();
   window.I18N.onChange(onLanguageChange);
+  window.addEventListener("popstate", handlePopState);
   loadInitialData();
+  startAutoRefreshLoop();
 });
 
 function onLanguageChange() {
@@ -71,21 +78,106 @@ function onLanguageChange() {
   }
 }
 
-function initDialogLightDismissFallback() {
-  if (!("closedBy" in HTMLDialogElement.prototype)) {
-    const outside = (e, dialog) => {
-      const r = dialog.getBoundingClientRect();
-      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
-    };
-    for (const dialog of document.querySelectorAll('dialog[closedby="any"]')) {
-      let pressedOutside = false;
-      dialog.addEventListener("pointerdown", (e) => {
-        pressedOutside = outside(e, dialog);
-      });
-      dialog.addEventListener("pointerup", (e) => {
-        if (pressedOutside && outside(e, dialog)) dialog.close();
-      });
+function readUrlState() {
+  const params = new URLSearchParams(window.location.search);
+  const basin = params.get("basin")?.trim() || null;
+  const rawFilter = params.get("filter")?.trim() || null;
+  const filter = rawFilter && VALID_FILTERS.has(rawFilter) ? rawFilter : null;
+  const rawLevel = params.get("level");
+  const parsedLevel = rawLevel != null && rawLevel.trim() !== "" ? Number(rawLevel) : NaN;
+  const level = Number.isFinite(parsedLevel) && parsedLevel >= 0 && parsedLevel <= 45 ? parsedLevel : null;
+  return { basin, filter, level };
+}
+
+function syncUrlState({ push = false } = {}) {
+  const url = new URL(window.location.href);
+  if (STATE.selectedId) {
+    url.searchParams.set("basin", STATE.selectedId);
+  } else {
+    url.searchParams.delete("basin");
+  }
+
+  const isSimulated =
+    STATE.detail != null && Math.abs(STATE.waterLevelM - STATE.liveWaterLevelM) > 0.04;
+  if (STATE.selectedId && isSimulated) {
+    url.searchParams.set("level", STATE.waterLevelM.toFixed(2));
+  } else {
+    url.searchParams.delete("level");
+  }
+
+  if (STATE.filter && STATE.filter !== "live") {
+    url.searchParams.set("filter", STATE.filter);
+  } else {
+    url.searchParams.delete("filter");
+  }
+
+  const next = `${url.pathname}${url.search}${url.hash}`;
+  const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  if (next === current) return;
+
+  if (push) {
+    window.history.pushState({ basin: STATE.selectedId }, "", next);
+  } else {
+    window.history.replaceState({ basin: STATE.selectedId }, "", next);
+  }
+}
+
+function applyFilterUI(filterValue) {
+  STATE.filter = VALID_FILTERS.has(filterValue) ? filterValue : "live";
+  document.querySelectorAll(".kpi-pill").forEach((b) => {
+    b.setAttribute("aria-pressed", String(b.dataset.filter === STATE.filter));
+  });
+}
+
+async function handlePopState() {
+  if (!STATE.overview) return;
+  const { basin, filter, level } = readUrlState();
+  applyFilterUI(filter || "live");
+  renderBasinList();
+  renderOverviewLayers();
+
+  if (basin && STATE.catchmentsById.has(basin)) {
+    if (basin !== STATE.selectedId) {
+      await selectBasin(basin, { initialLevel: level, pushHistory: false });
+    } else if (STATE.detail) {
+      const targetWl = level != null ? level : STATE.liveWaterLevelM;
+      STATE.waterLevelM = targetWl;
+      document.getElementById("stage-slider").value = String(targetWl);
+      updateDynamicFloodVisuals({ syncUrl: false });
     }
+  } else if (STATE.selectedId) {
+    clearSelectedBasinView({ syncUrl: false });
+    map.flyTo([-15.5, -51.5], 4, { duration: 0.7 });
+  }
+}
+
+let shareResetTimer = null;
+async function copyShareLink() {
+  syncUrlState({ push: false });
+  const btn = document.getElementById("btn-share-link");
+  const shareUrl = window.location.href;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(shareUrl);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = shareUrl;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    btn.classList.add("is-copied");
+    btn.textContent = t("topbar.copied");
+    clearTimeout(shareResetTimer);
+    shareResetTimer = setTimeout(() => {
+      btn.classList.remove("is-copied");
+      btn.textContent = t("topbar.share");
+    }, 2000);
+  } catch (err) {
+    console.warn("Clipboard copy failed:", err);
   }
 }
 
@@ -140,14 +232,15 @@ function bindUI() {
   // KPI filter pills
   document.querySelectorAll(".kpi-pill").forEach((btn) => {
     btn.addEventListener("click", () => {
-      STATE.filter = btn.dataset.filter;
-      document.querySelectorAll(".kpi-pill").forEach((b) => {
-        b.setAttribute("aria-pressed", String(b === btn));
-      });
+      applyFilterUI(btn.dataset.filter);
       renderBasinList();
       renderOverviewLayers();
+      syncUrlState({ push: false });
     });
   });
+
+  // Shareable URL copy button
+  document.getElementById("btn-share-link").addEventListener("click", copyShareLink);
 
   // Search box
   document.getElementById("basin-search").addEventListener("input", (e) => {
@@ -157,7 +250,7 @@ function bindUI() {
 
   // All Brazil overview button
   document.getElementById("btn-overview").addEventListener("click", () => {
-    clearSelectedBasinView();
+    clearSelectedBasinView({ syncUrl: true });
     map.flyTo([-15.5, -51.5], 4, { duration: 0.9 });
   });
 
@@ -203,13 +296,13 @@ function bindUI() {
   const slider = document.getElementById("stage-slider");
   slider.addEventListener("input", (e) => {
     STATE.waterLevelM = parseFloat(e.target.value);
-    updateDynamicFloodVisuals();
+    updateDynamicFloodVisuals({ syncUrl: true });
   });
 
   document.getElementById("btn-reset-live").addEventListener("click", () => {
     STATE.waterLevelM = STATE.liveWaterLevelM;
     slider.value = String(STATE.waterLevelM);
-    updateDynamicFloodVisuals();
+    updateDynamicFloodVisuals({ syncUrl: true });
   });
 
   // Full relief vs valley zoom toggle
@@ -220,16 +313,22 @@ function bindUI() {
   });
 }
 
-// --- Data Loading ---
+// --- Data Loading & Auto-Refresh ---
 async function loadInitialData() {
   setMapLoading(true, t("map.loadingInitial"));
+  const urlState = readUrlState();
+  if (urlState.filter) {
+    applyFilterUI(urlState.filter);
+  }
+
   try {
     const [ovResp, geoResp] = await Promise.all([
-      fetch("/api/overview"),
+      fetch("/api/overview", { cache: "no-store" }),
       fetch("/data/catchments_simplified.geojson"),
     ]);
     if (!ovResp.ok) throw new Error("Failed to load overview");
     STATE.overview = await ovResp.json();
+    STATE.lastOverviewFetchMs = Date.now();
     STATE.catchmentsById = new Map(STATE.overview.catchments.map((c) => [c.gauge_id, c]));
 
     if (geoResp.ok) {
@@ -240,13 +339,20 @@ async function loadInitialData() {
     renderOverviewLayers();
     renderBasinList();
 
-    // Auto-select the #1 currently flooded catchment so the user sees live flooding right away
-    const topFlood = STATE.overview.catchments.find(
-      (c) => c.severity === "severe" || c.severity === "flood"
-    );
-    const initial = topFlood || STATE.overview.catchments[0];
-    if (initial) {
-      await selectBasin(initial.gauge_id);
+    // Honor ?basin=...&level=... deep link when valid; otherwise pick #1 currently flooded catchment
+    if (urlState.basin && STATE.catchmentsById.has(urlState.basin)) {
+      await selectBasin(urlState.basin, {
+        initialLevel: urlState.level,
+        pushHistory: false,
+      });
+    } else {
+      const topFlood = STATE.overview.catchments.find(
+        (c) => c.severity === "severe" || c.severity === "flood"
+      );
+      const initial = topFlood || STATE.overview.catchments[0];
+      if (initial) {
+        await selectBasin(initial.gauge_id, { pushHistory: false });
+      }
     }
   } catch (err) {
     console.error(err);
@@ -254,6 +360,112 @@ async function loadInitialData() {
   } finally {
     setMapLoading(false);
   }
+}
+
+function formatAgeShort(ageMs) {
+  const totalMin = Math.max(1, Math.floor(ageMs / 60000));
+  if (totalMin < 60) return `${totalMin}m`;
+  const hrs = Math.floor(totalMin / 60);
+  const mins = totalMin % 60;
+  if (hrs < 24) return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
+  const days = Math.floor(hrs / 24);
+  const remH = hrs % 24;
+  return remH > 0 ? `${days}d ${remH}h` : `${days}d`;
+}
+
+function updateSnapshotFreshness() {
+  const el = document.getElementById("snapshot-time");
+  const iso = STATE.overview?.fetched_at_utc;
+  if (!iso) return;
+
+  const fetchedMs = Date.parse(iso);
+  const ageMs = Number.isFinite(fetchedMs) ? Math.max(0, Date.now() - fetchedMs) : 0;
+  const isStale = Number.isFinite(fetchedMs) && ageMs >= STALE_THRESHOLD_MS;
+
+  el.classList.toggle("is-stale", isStale);
+  if (isStale) {
+    el.textContent = t("topbar.snapshotStale", {
+      date: fmtDate(iso),
+      age: formatAgeShort(ageMs),
+    });
+    el.title = t("topbar.staleTitle");
+  } else {
+    el.textContent = t("topbar.snapshotMeta", { date: fmtDate(iso) });
+    el.title = t("topbar.freshTitle");
+  }
+}
+
+async function refreshOverviewBackground() {
+  if (STATE.isRefreshingOverview || !STATE.overview) return;
+  STATE.isRefreshingOverview = true;
+  try {
+    const prevFetchedAt = STATE.overview.fetched_at_utc;
+    const resp = await fetch("/api/overview", { cache: "no-store" });
+    if (!resp.ok) return;
+    const nextOverview = await resp.json();
+    STATE.overview = nextOverview;
+    STATE.lastOverviewFetchMs = Date.now();
+    STATE.catchmentsById = new Map(nextOverview.catchments.map((c) => [c.gauge_id, c]));
+
+    updateHeaderKPIs();
+    renderOverviewLayers();
+    renderBasinList();
+
+    // If Cron produced a newer snapshot while a basin is open, silently refresh its live telemetry
+    if (
+      STATE.selectedId &&
+      STATE.detail &&
+      nextOverview.fetched_at_utc &&
+      nextOverview.fetched_at_utc !== prevFetchedAt
+    ) {
+      const wasSimulated = Math.abs(STATE.waterLevelM - STATE.liveWaterLevelM) > 0.04;
+      const dResp = await fetch(
+        `/api/catchment/${encodeURIComponent(STATE.selectedId)}/detail`,
+        { cache: "no-store" }
+      );
+      if (dResp.ok) {
+        const freshDetail = await dResp.json();
+        if (freshDetail.gauge_id === STATE.selectedId) {
+          STATE.detail.live = freshDetail.live;
+          STATE.detail.station_info = freshDetail.station_info;
+          const bankfull = STATE.detail.meta.bankfull_depth_m || 2.5;
+          const nextLiveWl =
+            freshDetail.live?.hand_water_level_m ?? Number((bankfull * 0.45).toFixed(2));
+          STATE.liveWaterLevelM = nextLiveWl;
+          if (!wasSimulated) {
+            STATE.waterLevelM = nextLiveWl;
+            const slider = document.getElementById("stage-slider");
+            slider.value = String(Math.min(Number(slider.max) || 18, nextLiveWl));
+          }
+          updateDynamicFloodVisuals({ syncUrl: false });
+          renderHydrographAndBaselines(STATE.detail);
+        }
+      }
+    }
+  } catch (err) {
+    console.warn("Background overview refresh failed:", err);
+    updateSnapshotFreshness();
+  } finally {
+    STATE.isRefreshingOverview = false;
+  }
+}
+
+function startAutoRefreshLoop() {
+  window.setInterval(() => {
+    updateSnapshotFreshness();
+    if (!document.hidden && Date.now() - STATE.lastOverviewFetchMs >= AUTO_REFRESH_MS) {
+      refreshOverviewBackground();
+    }
+  }, 60 * 1000);
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) {
+      updateSnapshotFreshness();
+      if (Date.now() - STATE.lastOverviewFetchMs >= AUTO_REFRESH_MS) {
+        refreshOverviewBackground();
+      }
+    }
+  });
 }
 
 function updateHeaderKPIs() {
@@ -266,11 +478,7 @@ function updateHeaderKPIs() {
   document.getElementById("kpi-live-count").textContent = String(ov.live_telemetric_count || 0);
   document.getElementById("kpi-total-count").textContent = String(ov.total_catchments || 897);
 
-  if (ov.fetched_at_utc) {
-    document.getElementById("snapshot-time").textContent = t("topbar.snapshotMeta", {
-      date: fmtDate(ov.fetched_at_utc),
-    });
-  }
+  updateSnapshotFreshness();
 }
 
 function matchesActiveFilter(c) {
@@ -469,8 +677,10 @@ function updateSelectedBasinStaticLabels(detail) {
   });
 }
 
-async function selectBasin(gaugeId) {
-  STATE.selectedId = String(gaugeId);
+async function selectBasin(gaugeId, { initialLevel = null, pushHistory = true } = {}) {
+  const nextId = String(gaugeId);
+  const changed = nextId !== STATE.selectedId;
+  STATE.selectedId = nextId;
   STATE.customTransect = null;
   STATE.fullRelief = false;
   document.getElementById("btn-zoom-relief").setAttribute("aria-pressed", "false");
@@ -498,19 +708,23 @@ async function selectBasin(gaugeId) {
     const bankfull = detail.meta.bankfull_depth_m || 2.5;
     const liveWl = detail.live?.hand_water_level_m ?? Number((bankfull * 0.45).toFixed(2));
     STATE.liveWaterLevelM = liveWl;
-    STATE.waterLevelM = liveWl;
 
     const slider = document.getElementById("stage-slider");
     const maxSlider = Math.max(12, Math.min(45, Math.ceil(bankfull * 3.5)));
+    const targetWl =
+      initialLevel != null ? Math.max(0, Math.min(maxSlider, initialLevel)) : liveWl;
+    STATE.waterLevelM = targetWl;
+
     slider.max = String(maxSlider);
-    slider.value = String(Math.min(maxSlider, liveWl));
+    slider.value = String(Math.min(maxSlider, targetWl));
 
     updateSelectedBasinStaticLabels(detail);
     document.getElementById("btn-fit-basin").hidden = false;
 
     mountBasinMapLayers(detail);
-    updateDynamicFloodVisuals();
+    updateDynamicFloodVisuals({ syncUrl: false });
     renderHydrographAndBaselines(detail);
+    syncUrlState({ push: pushHistory && changed });
   } catch (err) {
     console.error("Basin detail error:", err);
     document.getElementById("map-basin-subtitle").textContent = t("map.loadError");
@@ -519,7 +733,7 @@ async function selectBasin(gaugeId) {
   }
 }
 
-function clearSelectedBasinView() {
+function clearSelectedBasinView({ syncUrl = false } = {}) {
   STATE.selectedId = null;
   STATE.detail = null;
   STATE.handGrid = null;
@@ -530,6 +744,9 @@ function clearSelectedBasinView() {
   document.getElementById("map-basin-subtitle").textContent = t("map.selectPrompt");
   document.getElementById("map-area-badge").textContent = t("map.areaPlaceholder");
   document.getElementById("legend-bankfull-label").textContent = t("map.legend.gaugeDefault");
+  if (syncUrl) {
+    syncUrlState({ push: true });
+  }
 }
 
 function removeBasinMapLayers() {
@@ -746,7 +963,49 @@ function renderHandOverlay() {
   return { floodedPixels, pct, areaKm2 };
 }
 
-function updateDynamicFloodVisuals() {
+function fmtPopCount(val) {
+  if (val == null || Number.isNaN(Number(val))) return "—";
+  const n = Math.max(0, Math.round(Number(val)));
+  if (n >= 100000) {
+    return new Intl.NumberFormat(window.I18N.lang, {
+      notation: "compact",
+      maximumFractionDigits: 1,
+    }).format(n);
+  }
+  return new Intl.NumberFormat(window.I18N.lang, { maximumFractionDigits: 0 }).format(n);
+}
+
+function estimateExposedPopulation(meta, waterLevelM, floodedAreaKm2) {
+  if (!meta || meta.pop_total == null) return null;
+  const total = Math.max(0, Number(meta.pop_total));
+  if (total === 0) return { count: 0, pct: 0, total: 0, method: "density" };
+
+  const levels = meta.pop_hand_levels_m;
+  const curve = meta.pop_by_hand;
+  if (Array.isArray(levels) && Array.isArray(curve) && levels.length === curve.length && levels.length >= 2) {
+    let est = curve[curve.length - 1];
+    if (waterLevelM <= levels[0]) {
+      est = curve[0];
+    } else {
+      for (let i = 1; i < levels.length; i++) {
+        if (waterLevelM <= levels[i]) {
+          const span = Math.max(1e-6, levels[i] - levels[i - 1]);
+          const frac = (waterLevelM - levels[i - 1]) / span;
+          est = curve[i - 1] + frac * (curve[i] - curve[i - 1]);
+          break;
+        }
+      }
+    }
+    const count = Math.min(total, Math.max(0, Math.round(est)));
+    return { count, pct: (count / total) * 100, total, method: "hand" };
+  }
+
+  const density = Number(meta.pop_density_km2) || 0;
+  const count = Math.min(total, Math.max(0, Math.round(floodedAreaKm2 * density)));
+  return { count, pct: (count / total) * 100, total, method: "density" };
+}
+
+function updateDynamicFloodVisuals({ syncUrl = false } = {}) {
   if (!STATE.detail) return;
   const stats = renderHandOverlay();
   renderCrossSection();
@@ -794,6 +1053,26 @@ function updateDynamicFloodVisuals() {
     document.getElementById("metric-q-ratio").textContent = t("sim.medianFallback");
     document.getElementById("metric-cota").textContent = "—";
     document.getElementById("metric-rain").textContent = t("sim.offlineSub");
+  }
+
+  const popEst = estimateExposedPopulation(meta, wl, stats.areaKm2);
+  const popValEl = document.getElementById("metric-pop-risk");
+  const popSubEl = document.getElementById("metric-pop-sub");
+  if (popEst) {
+    popValEl.textContent = t("sim.popValue", { n: fmtPopCount(popEst.count) });
+    popValEl.style.color = popEst.count > 0 && overbank > 0 ? "var(--gauge-red)" : "var(--text-primary)";
+    popSubEl.textContent = t(
+      popEst.method === "hand" ? "sim.popSubHand" : "sim.popSubDensity",
+      { pct: fmtNum(popEst.pct, 1), total: fmtPopCount(popEst.total) }
+    );
+  } else {
+    popValEl.textContent = "—";
+    popValEl.style.color = "var(--text-primary)";
+    popSubEl.textContent = t("sim.popUnavailable");
+  }
+
+  if (syncUrl) {
+    syncUrlState({ push: false });
   }
 }
 
@@ -1175,6 +1454,7 @@ function renderHydrographAndBaselines(detail) {
     [t("facts.operator"), info.operadora || "ANA"],
     [t("facts.elev"), meta.elev_gauge_m != null ? `${fmtNum(meta.elev_gauge_m, 0)} m` : "—"],
     [t("facts.slope"), meta.slope_mean_m_km != null ? `${fmtNum(meta.slope_mean_m_km, 1)} m/km` : "—"],
+    [t("facts.population"), meta.pop_total != null ? fmtPopCount(meta.pop_total) : "—"],
   ];
   document.getElementById("station-facts").innerHTML = facts
     .map(([k, v]) => `<div><dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd></div>`)

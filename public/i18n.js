@@ -17,6 +17,11 @@ const TRANSLATIONS = {
     "topbar.loadingSnapshot": "Carregando dados da ANA…",
     "topbar.errorSnapshot": "Erro ao carregar dados",
     "topbar.snapshotMeta": "ANA ao Vivo · {date}",
+    "topbar.snapshotStale": "ANA · {date} · Desatualizado ({age})",
+    "topbar.staleTitle": "Última coleta da ANA há mais de 90 min (possível instabilidade na API ANA).",
+    "topbar.freshTitle": "Atualização automática a cada 5 min (coleta Cron a cada 30 min).",
+    "topbar.share": "Compartilhar",
+    "topbar.copied": "Link copiado!",
     "topbar.langAria": "Selecionar idioma",
 
     "sidebar.aria": "Navegador de bacias e estações",
@@ -101,6 +106,11 @@ const TRANSLATIONS = {
     "sim.cotaRain": "Cota / Chuva (24h)",
     "sim.rainSub": "Chuva 24h: {mm} mm",
     "sim.offlineSub": "Estação convencional / sem telemetria",
+    "sim.popAtRisk": "Pop. Estimada em Risco",
+    "sim.popValue": "~{n} hab.",
+    "sim.popSubHand": "{pct}% de {total} hab. · WorldPop 2025 × HAND",
+    "sim.popSubDensity": "{pct}% de {total} hab. · Est. WorldPop 2025",
+    "sim.popUnavailable": "Dados populacionais indisponíveis",
 
     "hydro.title": "Telemetria ANA (48h) e Referências CAMELS-BR",
     "hydro.subtitleDefault": "Cota, vazão e períodos de retorno históricos",
@@ -123,6 +133,7 @@ const TRANSLATIONS = {
     "facts.operator": "Operadora",
     "facts.elev": "Alt. Estação",
     "facts.slope": "Decliv. Média",
+    "facts.population": "Pop. Bacia",
   },
 
   en: {
@@ -139,6 +150,11 @@ const TRANSLATIONS = {
     "topbar.loadingSnapshot": "Loading ANA snapshot…",
     "topbar.errorSnapshot": "Error loading data",
     "topbar.snapshotMeta": "ANA Live · {date}",
+    "topbar.snapshotStale": "ANA · {date} · Stale ({age})",
+    "topbar.staleTitle": "Latest ANA telemetry snapshot is over 90 min old (ANA API may be experiencing downtime).",
+    "topbar.freshTitle": "Auto-refreshes every 5 min (Cron polls ANA every 30 min).",
+    "topbar.share": "Share",
+    "topbar.copied": "Link copied!",
     "topbar.langAria": "Select language",
 
     "sidebar.aria": "Catchment and gauge browser",
@@ -223,6 +239,11 @@ const TRANSLATIONS = {
     "sim.cotaRain": "Gauge Cota / Rain",
     "sim.rainSub": "24h rain {mm} mm",
     "sim.offlineSub": "Offline / conventional gauge",
+    "sim.popAtRisk": "Est. Population at Risk",
+    "sim.popValue": "~{n}",
+    "sim.popSubHand": "{pct}% of {total} residents · WorldPop 2025 × HAND",
+    "sim.popSubDensity": "{pct}% of {total} residents · WorldPop 2025 est.",
+    "sim.popUnavailable": "Population data unavailable",
 
     "hydro.title": "Live ANA 48h Telemetry & CAMELS-BR Baselines",
     "hydro.subtitleDefault": "Observed stage, discharge, and historical return periods",
@@ -245,6 +266,7 @@ const TRANSLATIONS = {
     "facts.operator": "Operator",
     "facts.elev": "Gauge Elev.",
     "facts.slope": "Mean Slope",
+    "facts.population": "Basin Pop.",
   },
 };
 

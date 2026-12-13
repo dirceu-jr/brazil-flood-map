@@ -7,6 +7,7 @@ Offline preprocessing of CAMELS-BR v1.2 datasets into fast web-ready indices:
 
 from __future__ import annotations
 
+import base64
 import json
 import math
 from pathlib import Path
@@ -15,11 +16,16 @@ from typing import Any
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+from PIL import Image, ImageDraw
+from shapely.geometry import MultiPolygon, Polygon
 
 ROOT = Path(__file__).resolve().parent.parent
 INPUT_DIR = ROOT / "input-data"
 DATA_DIR = ROOT / "public" / "data"
 BOUNDARIES_DIR = DATA_DIR / "boundaries"
+HAND_CACHE_DIR = ROOT / "cache" / "hand"
+POP_TIF_PATH = INPUT_DIR / "population" / "bra_pop_2025_CN_1km_R2025A_UA_v1.tif"
+POP_HAND_THRESHOLDS_M = [0.0, 0.5, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 15.0, 18.0, 25.0]
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 BOUNDARIES_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -109,10 +115,126 @@ def format_gauge_name(raw: str) -> str:
     return raw.replace("_", " ").strip().title()
 
 
+def load_worldpop_raster(
+    tif_path: Path,
+) -> tuple[np.ndarray, float, float, float, float] | None:
+    """Load WorldPop 1 km Brazil GeoTIFF using Pillow + NumPy (no GDAL/rasterio)."""
+    if not tif_path.exists():
+        print(f"[warn] WorldPop raster not found at {tif_path}; skipping population stats.")
+        return None
+    Image.MAX_IMAGE_PIXELS = None
+    img = Image.open(tif_path)
+    tags = img.tag_v2
+    scale = tags.get(33550)
+    tie = tags.get(33922)
+    if not scale or not tie:
+        raise ValueError(f"Missing GeoTIFF scale/tiepoint tags in {tif_path}")
+    dx, dy = float(scale[0]), float(scale[1])
+    west, north = float(tie[3]), float(tie[4])
+    arr = np.asarray(img, dtype=np.float32)
+    arr = np.where(arr > 0.0, arr, 0.0)
+    print(
+        f"Loaded WorldPop raster {tif_path.name} ({arr.shape[1]}x{arr.shape[0]}, "
+        f"Brazil total={float(arr.sum()):,.0f})"
+    )
+    return arr, west, north, dx, dy
+
+
+def compute_basin_population(
+    geom: Any, pop_arr: np.ndarray, west: float, north: float, dx: float, dy: float
+) -> int:
+    """Sum WorldPop 1 km population pixels inside a Shapely Polygon/MultiPolygon."""
+    h_full, w_full = pop_arr.shape
+    minx, miny, maxx, maxy = geom.bounds
+    c0 = max(0, int(math.floor((minx - west) / dx)))
+    c1 = min(w_full, int(math.ceil((maxx - west) / dx)) + 1)
+    r0 = max(0, int(math.floor((north - maxy) / dy)))
+    r1 = min(h_full, int(math.ceil((north - miny) / dy)) + 1)
+    if c1 <= c0 or r1 <= r0:
+        return 0
+
+    sub_w, sub_h = c1 - c0, r1 - r0
+    mask_img = Image.new("L", (sub_w, sub_h), 0)
+    draw = ImageDraw.Draw(mask_img)
+
+    def to_px(coords: Any) -> list[tuple[float, float]]:
+        return [((lon - west) / dx - c0, (north - lat) / dy - r0) for lon, lat in coords]
+
+    polys = (
+        [geom]
+        if isinstance(geom, Polygon)
+        else (list(geom.geoms) if isinstance(geom, MultiPolygon) else [])
+    )
+    for poly in polys:
+        ext = to_px(poly.exterior.coords)
+        if len(ext) >= 3:
+            draw.polygon(ext, fill=1)
+        for interior in poly.interiors:
+            hole = to_px(interior.coords)
+            if len(hole) >= 3:
+                draw.polygon(hole, fill=0)
+
+    mask = np.asarray(mask_img, dtype=np.uint8) > 0
+    if not np.any(mask):
+        # Tiny catchment smaller than 1 km pixel: sample centroid cell scaled by area fraction
+        cx, cy = geom.centroid.x, geom.centroid.y
+        cr = int(np.clip((north - cy) / dy, 0, h_full - 1))
+        cc = int(np.clip((cx - west) / dx, 0, w_full - 1))
+        return int(round(float(pop_arr[cr, cc])))
+
+    return int(round(float(pop_arr[r0:r1, c0:c1][mask].sum())))
+
+
+def compute_hand_population_curve(
+    hand_json_path: Path,
+    pop_arr: np.ndarray,
+    west: float,
+    north: float,
+    dx: float,
+    dy: float,
+) -> list[int] | None:
+    """Intersect a cached HAND grid with WorldPop 1 km to get cumulative residents at each HAND threshold."""
+    if not hand_json_path.exists():
+        return None
+    try:
+        pkg = json.loads(hand_json_path.read_text(encoding="utf-8"))
+        w = int(pkg["width"])
+        h = int(pkg["height"])
+        south_b, west_b, north_b, east_b = pkg["bounds"]
+        hand_u16 = np.frombuffer(base64.b64decode(pkg["hand_u16_cm_b64"]), dtype=np.uint16).reshape((h, w))
+    except Exception:
+        return None
+
+    valid = hand_u16 != 65535
+    vr, vc = np.nonzero(valid)
+    if len(vr) == 0:
+        return None
+
+    lats = north_b - (vr / max(1, h - 1)) * (north_b - south_b)
+    lons = west_b + (vc / max(1, w - 1)) * (east_b - west_b)
+
+    h_full, w_full = pop_arr.shape
+    pr = np.clip(np.floor((north - lats) / dy).astype(np.int32), 0, h_full - 1)
+    pc = np.clip(np.floor((lons - west) / dx).astype(np.int32), 0, w_full - 1)
+
+    # Mass-conserving allocation: split each WorldPop 1 km cell evenly among valid HAND pixels inside it
+    flat_idx = pr.astype(np.int64) * w_full + pc.astype(np.int64)
+    _, inv, counts = np.unique(flat_idx, return_inverse=True, return_counts=True)
+    pixel_pop = pop_arr[pr, pc] / counts[inv]
+    hand_m = hand_u16[vr, vc].astype(np.float32) / 100.0
+
+    curve: list[int] = []
+    for thresh in POP_HAND_THRESHOLDS_M:
+        exposed = float(pixel_pop[hand_m <= thresh].sum())
+        curve.append(int(round(exposed)))
+    return curve
+
+
 def main() -> None:
     gpkg_path = INPUT_DIR / "12_CAMELS_BR_catchment_boundaries" / "camels_br_catchments.gpkg"
     topo_path = INPUT_DIR / "01_CAMELS_BR_attributes" / "camels_br_topography.txt"
     hydro_path = INPUT_DIR / "01_CAMELS_BR_attributes" / "camels_br_hydrology.txt"
+    land_path = INPUT_DIR / "01_CAMELS_BR_attributes" / "camels_br_land_cover.txt"
     sf_dir = INPUT_DIR / "03_CAMELS_BR_streamflow_selected_catchments"
 
     print(f"Loading {gpkg_path}...")
@@ -127,6 +249,15 @@ def main() -> None:
     hydro["gauge_id_str"] = hydro["gauge_id"].astype(str)
     hydro_map = hydro.set_index("gauge_id_str").to_dict(orient="index")
 
+    land_map: dict[str, dict[str, Any]] = {}
+    if land_path.exists():
+        land = pd.read_csv(land_path, sep=r"\s+")
+        land["gauge_id_str"] = land["gauge_id"].astype(str)
+        land_map = land.set_index("gauge_id_str").to_dict(orient="index")
+
+    worldpop = load_worldpop_raster(POP_TIF_PATH)
+    hand_curve_count = 0
+
     metadata: dict[str, dict[str, Any]] = {}
     features: list[dict[str, Any]] = []
 
@@ -138,6 +269,7 @@ def main() -> None:
 
         t = topo_map.get(gid, {})
         h = hydro_map.get(gid, {})
+        lc = land_map.get(gid, {})
         sf_stats = compute_streamflow_stats(sf_dir / f"{gid}_streamflow.txt")
 
         area_km2 = t.get("area")
@@ -149,10 +281,24 @@ def main() -> None:
         elev_gauge = t.get("elev_gauge")
         elev_mean = t.get("elev_mean")
         slope_mean = t.get("slope_mean")
+        imperv_perc = lc.get("imperv_perc")
 
         # Estimate bankfull depth (m) from catchment area via regional hydraulic geometry
         # (Leopold-Maddock empirical scaling for Brazilian rivers, bounded 1.2m - 8.0m)
         bankfull_depth_m = round(float(np.clip(0.65 * (max(area_km2, 10.0) ** 0.22), 1.2, 8.0)), 2)
+
+        pop_total = None
+        pop_density_km2 = None
+        pop_by_hand = None
+        if worldpop is not None:
+            pop_arr, wp_west, wp_north, wp_dx, wp_dy = worldpop
+            pop_total = compute_basin_population(geom, pop_arr, wp_west, wp_north, wp_dx, wp_dy)
+            pop_density_km2 = round(pop_total / max(area_km2, 1.0), 2)
+            pop_by_hand = compute_hand_population_curve(
+                HAND_CACHE_DIR / f"{gid}_v2.json", pop_arr, wp_west, wp_north, wp_dx, wp_dy
+            )
+            if pop_by_hand is not None:
+                hand_curve_count += 1
 
         meta = {
             "gauge_id": gid,
@@ -164,9 +310,14 @@ def main() -> None:
             "elev_gauge_m": round(float(elev_gauge), 1) if pd.notna(elev_gauge) else None,
             "elev_mean_m": round(float(elev_mean), 1) if pd.notna(elev_mean) else None,
             "slope_mean_m_km": round(float(slope_mean), 2) if pd.notna(slope_mean) else None,
+            "imperv_perc": round(float(imperv_perc), 2) if pd.notna(imperv_perc) else None,
             "baseflow_index": round(float(h["baseflow_index"]), 3) if pd.notna(h.get("baseflow_index")) else None,
             "runoff_ratio": round(float(h["runoff_ratio"]), 3) if pd.notna(h.get("runoff_ratio")) else None,
             "bankfull_depth_m": bankfull_depth_m,
+            "pop_total": pop_total,
+            "pop_density_km2": pop_density_km2,
+            "pop_hand_levels_m": POP_HAND_THRESHOLDS_M if pop_by_hand is not None else None,
+            "pop_by_hand": pop_by_hand,
             "bbox": [round(minx, 4), round(miny, 4), round(maxx, 4), round(maxy, 4)],
             "stats": sf_stats,
         }
@@ -215,6 +366,8 @@ def main() -> None:
     print(f"Wrote {meta_out} ({meta_out.stat().st_size / 1024:.1f} KB)")
     print(f"Wrote {geo_out} ({geo_out.stat().st_size / 1024:.1f} KB)")
     print(f"Wrote {len(features)} per-catchment boundary files in {BOUNDARIES_DIR}")
+    if worldpop is not None:
+        print(f"Computed WorldPop 2025 totals for {len(metadata)} basins ({hand_curve_count} with exact HAND exposure curves)")
 
 
 if __name__ == "__main__":

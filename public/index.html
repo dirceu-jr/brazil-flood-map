@@ -54,6 +54,7 @@
 
       <div class="topbar-actions">
         <span id="snapshot-time" class="snapshot-meta" aria-live="polite" data-i18n="topbar.loadingSnapshot">Carregando dados da ANA…</span>
+        <button type="button" id="btn-share-link" class="chip-btn share-btn" data-i18n="topbar.share">Compartilhar</button>
         <div class="segmented" role="group" data-i18n-aria="topbar.langAria" aria-label="Selecionar idioma">
           <button type="button" class="seg-btn active" data-lang="pt-BR" aria-pressed="true">PT</button>
           <button type="button" class="seg-btn" data-lang="en" aria-pressed="false">EN</button>
@@ -204,6 +205,13 @@
                 <span class="metric-k" data-i18n="sim.cotaRain">Cota / Chuva (24h)</span>
                 <strong id="metric-cota" class="metric-v mono">—</strong>
                 <span id="metric-rain" class="metric-sub">—</span>
+              </div>
+              <div class="metric-tile metric-tile-pop">
+                <div class="metric-pop-row">
+                  <span class="metric-k" data-i18n="sim.popAtRisk">Pop. Estimada em Risco</span>
+                  <strong id="metric-pop-risk" class="metric-v mono">—</strong>
+                </div>
+                <span id="metric-pop-sub" class="metric-sub">—</span>
               </div>
             </div>
           </div>
