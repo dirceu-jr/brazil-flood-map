@@ -9,7 +9,7 @@ import asyncio
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -160,9 +160,11 @@ async def fetch_telemetric_batch(
     range_str: str = "DIAS_2",
 ) -> list[dict[str, Any]]:
     url = f"{ANA_BASE}/HidroinfoanaSerieTelemetricaAdotada/v2"
+    today_brt = datetime.now(timezone(timedelta(hours=-3))).strftime("%Y-%m-%d")
     params = {
         "Codigos_Estacoes": ",".join(codes),
         "Tipo Filtro Data": "DATA_LEITURA",
+        "Data de Busca (yyyy-MM-dd)": today_brt,
         "Range Intervalo de busca": range_str,
     }
     async with sem:

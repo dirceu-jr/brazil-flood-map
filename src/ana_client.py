@@ -9,7 +9,7 @@ import asyncio
 import base64
 import json
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import quote, urlencode
 
@@ -389,12 +389,21 @@ def _is_recent_station_reading(station: dict[str, Any], now_utc: datetime) -> bo
         return False
 
 
+BRT_TZ = timezone(timedelta(hours=-3))
+
+
+def _today_brt_iso() -> str:
+    """Return current Brasília date (yyyy-MM-dd) for ANA's `Data de Busca (yyyy-MM-dd)` param."""
+    return datetime.now(BRT_TZ).strftime("%Y-%m-%d")
+
+
 async def fetch_telemetric_batch(
     sem: asyncio.Semaphore,
     codes: list[str],
     headers: dict[str, str],
     retry_budget: dict[str, int],
     range_str: str = "DIAS_2",
+    search_date_brt: str | None = None,
 ) -> dict[str, Any]:
     from workers import fetch
 
@@ -402,6 +411,7 @@ async def fetch_telemetric_batch(
         {
             "Codigos_Estacoes": ",".join(codes),
             "Tipo Filtro Data": "DATA_LEITURA",
+            "Data de Busca (yyyy-MM-dd)": search_date_brt or _today_brt_iso(),
             "Range Intervalo de busca": range_str,
         },
         quote_via=quote,
@@ -501,9 +511,10 @@ async def refresh_live_snapshot(
 
     # Gentle concurrency reduces ANA gateway 504/429 timeouts
     sem = asyncio.Semaphore(3)
+    search_date = now_utc.astimezone(BRT_TZ).strftime("%Y-%m-%d")
     batch_results = await asyncio.gather(
         *(
-            fetch_telemetric_batch(sem, batch, headers, retry_budget, "DIAS_2")
+            fetch_telemetric_batch(sem, batch, headers, retry_budget, "DIAS_2", search_date)
             for batch in batches
         )
     )
