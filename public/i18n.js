@@ -107,10 +107,10 @@ const TRANSLATIONS = {
     "sim.cotaRain": "Cota / Chuva (24h)",
     "sim.rainSub": "Chuva 24h: {mm} mm",
     "sim.offlineSub": "Estação convencional / sem telemetria",
-    "sim.popAtRisk": "Pop. Estimada em Risco",
-    "sim.popValue": "~{n} hab.",
-    "sim.popSubHand": "{pct}% de {total} hab. · WorldPop 2025 × HAND",
-    "sim.popSubDensity": "{pct}% de {total} hab. · Est. WorldPop 2025",
+    "sim.popAtRisk": "População Estimada em Risco",
+    "sim.popValue": "~{n} habitantes",
+    "sim.popSubHand": "{pct}% de {total} habitantes · WorldPop 2025 × HAND",
+    "sim.popSubDensity": "{pct}% de {total} habitantes · Estimativa WorldPop 2025",
     "sim.popUnavailable": "Dados populacionais indisponíveis",
 
     "hydro.title": "Telemetria ANA (48h) e Referências CAMELS-BR",
@@ -134,7 +134,7 @@ const TRANSLATIONS = {
     "facts.operator": "Operadora",
     "facts.elev": "Alt. Estação",
     "facts.slope": "Decliv. Média",
-    "facts.population": "Pop. Bacia",
+    "facts.population": "População da Bacia",
   },
 
   en: {
@@ -241,10 +241,10 @@ const TRANSLATIONS = {
     "sim.cotaRain": "Gauge Cota / Rain",
     "sim.rainSub": "24h rain {mm} mm",
     "sim.offlineSub": "Offline / conventional gauge",
-    "sim.popAtRisk": "Est. Population at Risk",
-    "sim.popValue": "~{n}",
+    "sim.popAtRisk": "Estimated Population at Risk",
+    "sim.popValue": "~{n} residents",
     "sim.popSubHand": "{pct}% of {total} residents · WorldPop 2025 × HAND",
-    "sim.popSubDensity": "{pct}% of {total} residents · WorldPop 2025 est.",
+    "sim.popSubDensity": "{pct}% of {total} residents · WorldPop 2025 estimate",
     "sim.popUnavailable": "Population data unavailable",
 
     "hydro.title": "Live ANA 48h Telemetry & CAMELS-BR Baselines",
@@ -268,7 +268,7 @@ const TRANSLATIONS = {
     "facts.operator": "Operator",
     "facts.elev": "Gauge Elev.",
     "facts.slope": "Mean Slope",
-    "facts.population": "Basin Pop.",
+    "facts.population": "Basin Population",
   },
 };
 

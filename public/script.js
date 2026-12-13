@@ -966,12 +966,6 @@ function renderHandOverlay() {
 function fmtPopCount(val) {
   if (val == null || Number.isNaN(Number(val))) return "—";
   const n = Math.max(0, Math.round(Number(val)));
-  if (n >= 100000) {
-    return new Intl.NumberFormat(window.I18N.lang, {
-      notation: "compact",
-      maximumFractionDigits: 1,
-    }).format(n);
-  }
   return new Intl.NumberFormat(window.I18N.lang, { maximumFractionDigits: 0 }).format(n);
 }
 
