@@ -26,6 +26,7 @@
   --radius-card: 18px;
   --radius-plot: 14px;
   --radius-pill: 999px;
+  --topbar-control-h: 32px;
   --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.04), 0 4px 14px rgba(16, 24, 40, 0.04);
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -136,14 +137,17 @@ img {
 .kpi-pill {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
+  block-size: var(--topbar-control-h);
   border: 1px solid var(--border-subtle);
   background: #fafafa;
   color: var(--text-secondary);
   border-radius: var(--radius-pill);
-  padding: 5px 11px;
+  padding: 0 12px;
   font: inherit;
   font-size: 12.5px;
+  line-height: 1;
   cursor: pointer;
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
@@ -191,6 +195,7 @@ img {
 
 .topbar-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -199,10 +204,12 @@ img {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 11.5px;
+  block-size: var(--topbar-control-h);
+  font-size: 12px;
+  line-height: 1;
   color: var(--text-muted);
   white-space: nowrap;
-  padding: 4px 9px;
+  padding: 0 11px;
   border-radius: var(--radius-pill);
   background: var(--bg-plot);
   border: 1px solid var(--border-subtle);
@@ -226,6 +233,32 @@ img {
 
 .snapshot-meta.is-stale::before {
   background: var(--attention-amber);
+}
+
+.topbar .share-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  block-size: var(--topbar-control-h);
+  padding: 0 12px;
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.topbar .segmented {
+  block-size: var(--topbar-control-h);
+  align-items: stretch;
+}
+
+.topbar .seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 10px;
+  font-size: 12px;
+  line-height: 1;
 }
 
 .share-btn.is-copied {
