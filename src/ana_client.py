@@ -354,6 +354,8 @@ async def authenticate_ana(
                 tok = _strip_bearer(str(tok or ""))
                 if not tok:
                     raise PermissionError("ANA OAuth response did not include tokenautenticacao")
+                # Short settle pause avoids transient 401s from ANA backend node clock skew right after minting
+                await asyncio.sleep(OAUTH_SETTLE_DELAY_S)
                 return tok, "oauth"
             last_status = resp.status
             if resp.status in (502, 503, 504) and attempt < 2:
@@ -371,7 +373,8 @@ async def authenticate_ana(
     )
 
 
-RETRYABLE_HTTP_STATUSES = {429, 500, 502, 503, 504}
+OAUTH_SETTLE_DELAY_S = 2.0
+RETRYABLE_HTTP_STATUSES = {401, 429, 500, 502, 503, 504}
 CARRY_FORWARD_MAX_AGE_HOURS = 48.0
 
 
@@ -425,8 +428,6 @@ async def fetch_telemetric_batch(
             try:
                 resp = await fetch(url, headers=headers)
                 last_status = resp.status
-                if resp.status == 401:
-                    raise PermissionError("ANA API returned 401 Unauthorized")
                 if resp.status == 200:
                     data = json.loads(await resp.text())
                     return {
@@ -443,11 +444,9 @@ async def fetch_telemetric_batch(
                 ):
                     retry_budget["remaining"] -= 1
                     retries += 1
-                    await asyncio.sleep(1.0)
+                    await asyncio.sleep(1.5 if resp.status == 401 else 1.0)
                     continue
                 break
-            except PermissionError:
-                raise
             except Exception:
                 last_status = "exception"
                 if attempt == 0 and retry_budget["remaining"] > 0:
@@ -540,6 +539,9 @@ async def refresh_live_snapshot(
             cid = str(it.get("codigoestacao") or "").strip()
             if cid in metadata:
                 by_station.setdefault(cid, []).append(it)
+
+    if status_counts.get("200", 0) == 0 and status_counts.get("401", 0) > 0:
+        raise PermissionError("ANA API returned 401 Unauthorized across all batches")
 
     stations_live: dict[str, dict[str, Any]] = {}
     counts = {"severe": 0, "flood": 0, "attention": 0, "normal": 0}
