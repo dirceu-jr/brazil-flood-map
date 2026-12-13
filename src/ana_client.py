@@ -371,12 +371,31 @@ async def authenticate_ana(
     )
 
 
+RETRYABLE_HTTP_STATUSES = {429, 500, 502, 503, 504}
+CARRY_FORWARD_MAX_AGE_HOURS = 48.0
+
+
+def _is_recent_station_reading(station: dict[str, Any], now_utc: datetime) -> bool:
+    """Return True if a previous station reading is within CARRY_FORWARD_MAX_AGE_HOURS."""
+    ts = station.get("timestamp")
+    if not ts or not isinstance(ts, str):
+        return False
+    try:
+        # ANA timestamps are local Brazil time (UTC-3) without offset; allow a 4h buffer
+        dt = datetime.strptime(ts[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+        age_hours = (now_utc - dt).total_seconds() / 3600.0
+        return -6.0 <= age_hours <= (CARRY_FORWARD_MAX_AGE_HOURS + 4.0)
+    except ValueError:
+        return False
+
+
 async def fetch_telemetric_batch(
     sem: asyncio.Semaphore,
     codes: list[str],
     headers: dict[str, str],
+    retry_budget: dict[str, int],
     range_str: str = "DIAS_2",
-) -> list[dict[str, Any]]:
+) -> dict[str, Any]:
     from workers import fetch
 
     qs = urlencode(
@@ -389,23 +408,52 @@ async def fetch_telemetric_batch(
     )
     url = f"{ANA_BASE}/HidroinfoanaSerieTelemetricaAdotada/v2?{qs}"
 
+    retries = 0
+    last_status: int | str = "error"
     async with sem:
         for attempt in range(2):
             try:
                 resp = await fetch(url, headers=headers)
+                last_status = resp.status
                 if resp.status == 401:
                     raise PermissionError("ANA API returned 401 Unauthorized")
-                if resp.status != 200:
-                    return []
-                data = json.loads(await resp.text())
-                return data.get("items") or []
+                if resp.status == 200:
+                    data = json.loads(await resp.text())
+                    return {
+                        "ok": True,
+                        "codes": codes,
+                        "status": 200,
+                        "items": data.get("items") or [],
+                        "retries": retries,
+                    }
+                if (
+                    resp.status in RETRYABLE_HTTP_STATUSES
+                    and attempt == 0
+                    and retry_budget["remaining"] > 0
+                ):
+                    retry_budget["remaining"] -= 1
+                    retries += 1
+                    await asyncio.sleep(1.0)
+                    continue
+                break
             except PermissionError:
                 raise
             except Exception:
-                if attempt == 1:
-                    return []
-                await asyncio.sleep(0.4)
-        return []
+                last_status = "exception"
+                if attempt == 0 and retry_budget["remaining"] > 0:
+                    retry_budget["remaining"] -= 1
+                    retries += 1
+                    await asyncio.sleep(1.0)
+                    continue
+                break
+
+    return {
+        "ok": False,
+        "codes": codes,
+        "status": last_status,
+        "items": [],
+        "retries": retries,
+    }
 
 
 async def refresh_live_snapshot(
@@ -416,13 +464,16 @@ async def refresh_live_snapshot(
     mode: str = "telemetric",
 ) -> dict[str, Any]:
     """
-    Poll live ANA telemetric readings for CAMELS-BR gauges.
-    Default mode 'telemetric' makes ~41 batch requests (fits within Cloudflare's 50-subrequest Free tier).
+    Poll live ANA telemetric readings for CAMELS-BR gauges (max 10 stations/request).
+    Uses gentle concurrency (Semaphore(3)), a bounded retry budget to stay within Cloudflare's
+    50-subrequest Free plan limit, and carries forward recent readings for any failed batches.
     """
     t0 = time.monotonic()
+    now_utc = datetime.now(timezone.utc)
     all_ids = sorted(metadata.keys())
     camels_set = set(all_ids)
-    prev_live_ids = set((prev_snapshot or {}).get("stations", {}).keys())
+    prev_stations: dict[str, dict[str, Any]] = (prev_snapshot or {}).get("stations") or {}
+    prev_live_ids = set(prev_stations.keys())
 
     normalized_mode = (mode or "telemetric").strip().lower()
     if normalized_mode == "live" and prev_live_ids:
@@ -445,15 +496,34 @@ async def refresh_live_snapshot(
     }
     batches = [target_ids[i : i + 10] for i in range(0, len(target_ids), 10)]
 
-    # Workers allow up to 6 simultaneous outbound connections per invocation
-    sem = asyncio.Semaphore(6)
+    # Keep total outbound fetches (OAuth + batches + retries) safely under 50 on Workers Free
+    retry_budget = {"remaining": max(0, min(6, 48 - 1 - len(batches)))}
+
+    # Gentle concurrency reduces ANA gateway 504/429 timeouts
+    sem = asyncio.Semaphore(3)
     batch_results = await asyncio.gather(
-        *(fetch_telemetric_batch(sem, batch, headers, "DIAS_2") for batch in batches)
+        *(
+            fetch_telemetric_batch(sem, batch, headers, retry_budget, "DIAS_2")
+            for batch in batches
+        )
     )
 
     by_station: dict[str, list[dict[str, Any]]] = {}
     total_rows = 0
-    for items in batch_results:
+    failed_batches = 0
+    retries_used = 0
+    status_counts: dict[str, int] = {}
+    failed_codes: set[str] = set()
+
+    for res in batch_results:
+        st_key = str(res["status"])
+        status_counts[st_key] = status_counts.get(st_key, 0) + 1
+        retries_used += int(res["retries"])
+        if not res["ok"]:
+            failed_batches += 1
+            failed_codes.update(res["codes"])
+            continue
+        items = res["items"]
         total_rows += len(items)
         for it in items:
             cid = str(it.get("codigoestacao") or "").strip()
@@ -468,12 +538,28 @@ async def refresh_live_snapshot(
             stations_live[gid] = summary
             counts[summary["severity"]] = counts.get(summary["severity"], 0) + 1
 
+    # Preserve recent previous readings for stations in failed batches instead of flipping them offline
+    carried_forward = 0
+    for gid in failed_codes:
+        if gid in stations_live:
+            continue
+        prev = prev_stations.get(gid)
+        if isinstance(prev, dict) and _is_recent_station_reading(prev, now_utc):
+            stations_live[gid] = prev
+            sev = prev.get("severity") or "normal"
+            counts[sev] = counts.get(sev, 0) + 1
+            carried_forward += 1
+
     elapsed = round(time.monotonic() - t0, 2)
     return {
-        "fetched_at_utc": datetime.now(timezone.utc).isoformat(),
+        "fetched_at_utc": now_utc.isoformat(),
         "refresh_mode": normalized_mode,
-        "requests_made": len(batches),
+        "requests_made": len(batches) + retries_used,
         "stations_polled": len(target_ids),
+        "failed_batches": failed_batches,
+        "retries_used": retries_used,
+        "carried_forward": carried_forward,
+        "status_counts": status_counts,
         "elapsed_seconds": elapsed,
         "total_camels_catchments": len(all_ids),
         "live_telemetric_count": len(stations_live),
