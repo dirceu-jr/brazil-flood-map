@@ -235,16 +235,19 @@ img {
   background: var(--attention-amber);
 }
 
-.topbar .share-btn {
+.topbar .share-btn,
+.topbar .github-link {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 6px;
   block-size: var(--topbar-control-h);
   padding: 0 12px;
   border-radius: 9px;
   font-size: 12px;
   line-height: 1;
   white-space: nowrap;
+  text-decoration: none;
 }
 
 .topbar .segmented {

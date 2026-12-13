@@ -22,6 +22,7 @@ const TRANSLATIONS = {
     "topbar.freshTitle": "Atualização automática a cada 5 min (coleta Cron a cada 30 min).",
     "topbar.share": "Compartilhar",
     "topbar.copied": "Link copiado!",
+    "topbar.githubAria": "Abrir repositório do projeto no GitHub",
     "topbar.langAria": "Selecionar idioma",
 
     "sidebar.aria": "Navegador de bacias e estações",
@@ -155,6 +156,7 @@ const TRANSLATIONS = {
     "topbar.freshTitle": "Auto-refreshes every 5 min (Cron polls ANA every 30 min).",
     "topbar.share": "Share",
     "topbar.copied": "Link copied!",
+    "topbar.githubAria": "Open project repository on GitHub",
     "topbar.langAria": "Select language",
 
     "sidebar.aria": "Catchment and gauge browser",
