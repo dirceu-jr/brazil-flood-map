@@ -118,6 +118,10 @@ python3 scripts/precompute_hand.py --live-only
 ## Methodology & Caveats
 
 - **Flood Classification:** Live ANA discharge (`vazão`) is compared against historical CAMELS-BR percentiles and Gumbel Type I return periods (`Q90`, bankfull / `Q2yr`, `Q5yr`, `Q10yr`). Overbank depth is estimated via regional hydraulic geometry scaling relative to estimated bankfull depth.
+- **DEM Choice & 30 m Alternatives:** `src/hand_engine.py` uses **AWS Open Data Terrarium (~30 m)** RGB PNG tiles (primarily NASA SRTM C-band radar in Brazil) because they are fully open, unauthenticated, and lightweight enough for on-demand Cloudflare Python Worker execution. Because SRTM is a Digital Surface Model (DSM) with residual forest-canopy and building bias, future offline HAND precomputation pipelines can swap in higher-accuracy **30 m** elevation models for Brazil:
+  - **FABDEM (30 m)** (*Forest And Buildings removed Copernicus DEM*): Copernicus GLO-30 with tree canopies and buildings removed via ML — significantly improves floodplain accuracy along forested Brazilian riverbanks (open for non-commercial use).
+  - **ANADEM (30 m)** (IPH/UFRGS): Open South American bare-earth DTM derived from Copernicus GLO-30, specifically calibrated for Brazilian river basins.
+  - **Copernicus GLO-30 (30 m)**: Fully open, newer global radar DEM with better vertical accuracy than 2000-era SRTM (still a DSM unless vegetation-corrected via FABDEM/ANADEM).
 - **HAND Limitations:** HAND assumes a uniform water surface above the nearest drainage channel across each basin and does not model levees, urban drainage, reservoirs, or hydrodynamic backwater effects.
 - **Not for Emergency Decision-Making:** Exploratory hydrological visualization only. For official flood alerts in Brazil, consult **ANA**, **SGB/CPRM**, and **CEMADEN**.
 
