@@ -114,20 +114,10 @@ def decode_terrarium_png(raw: bytes) -> np.ndarray:
 
 
 async def fetch_terrarium_tile(
-    sem: asyncio.Semaphore, z: int, x: int, y: int, r2_bucket: Any = None
+    sem: asyncio.Semaphore, z: int, x: int, y: int
 ) -> np.ndarray:
-    """Fetch a 256x256 Terrarium PNG tile (cached in R2 when available) and decode elevation in meters."""
+    """Fetch a 256x256 Terrarium PNG tile from AWS S3 and decode elevation in meters."""
     from workers import fetch
-
-    tile_key = f"cache/terrarium/{z}/{x}/{y}.png"
-    if r2_bucket is not None:
-        try:
-            cached = await r2_bucket.get(tile_key)
-            if cached is not None:
-                raw = await _read_binary(cached)
-                return decode_terrarium_png(raw)
-        except Exception:
-            pass
 
     url = TERRARIUM_URL.format(z=z, x=x, y=y)
     async with sem:
@@ -136,17 +126,11 @@ async def fetch_terrarium_tile(
             raise RuntimeError(f"Terrarium tile {z}/{x}/{y} returned HTTP {resp.status}")
         raw = await _read_binary(resp)
 
-    if r2_bucket is not None:
-        try:
-            await r2_bucket.put(tile_key, raw, httpMetadata={"contentType": "image/png"})
-        except Exception:
-            pass
-
     return decode_terrarium_png(raw)
 
 
 async def fetch_dem_for_geojson(
-    geom: dict[str, Any], r2_bucket: Any = None, target_max_dim: int = 220
+    geom: dict[str, Any], target_max_dim: int = 220
 ) -> tuple[np.ndarray, list[float], float]:
     """
     Download and stitch Terrarium tiles covering GeoJSON `geom` (with 6% padding),
@@ -168,7 +152,7 @@ async def fetch_dem_for_geojson(
     coords = [(z, tx, ty) for ty in range(ty0, ty1 + 1) for tx in range(tx0, tx1 + 1)]
     sem = asyncio.Semaphore(6)
     tiles = await asyncio.gather(
-        *(fetch_terrarium_tile(sem, tz, tx, ty, r2_bucket=r2_bucket) for tz, tx, ty in coords)
+        *(fetch_terrarium_tile(sem, tz, tx, ty) for tz, tx, ty in coords)
     )
 
     nx = tx1 - tx0 + 1
@@ -725,7 +709,7 @@ async def get_or_compute_catchment_hand(
             pass
 
     dem, bounds, pixel_size_m = await fetch_dem_for_geojson(
-        boundary_geojson, r2_bucket=r2_bucket, target_max_dim=220
+        boundary_geojson, target_max_dim=220
     )
     result = compute_hand_from_dem(
         gauge_id, gauge_lat, gauge_lon, boundary_geojson, dem, bounds, pixel_size_m
