@@ -243,7 +243,6 @@ img {
   background: var(--attention-amber);
 }
 
-.topbar .share-btn,
 .topbar .info-btn {
   display: inline-flex;
   align-items: center;
@@ -270,12 +269,6 @@ img {
   padding: 0 10px;
   font-size: 12px;
   line-height: 1;
-}
-
-.share-btn.is-copied {
-  background: var(--normal-soft);
-  border-color: #bbf7d0;
-  color: var(--normal-green);
 }
 
 .btn {

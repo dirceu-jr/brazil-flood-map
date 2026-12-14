@@ -161,36 +161,6 @@ async function handlePopState() {
   }
 }
 
-let shareResetTimer = null;
-async function copyShareLink() {
-  syncUrlState({ push: false });
-  const btn = document.getElementById("btn-share-link");
-  const shareUrl = window.location.href;
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(shareUrl);
-    } else {
-      const ta = document.createElement("textarea");
-      ta.value = shareUrl;
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand("copy");
-      ta.remove();
-    }
-    btn.classList.add("is-copied");
-    btn.textContent = t("topbar.copied");
-    clearTimeout(shareResetTimer);
-    shareResetTimer = setTimeout(() => {
-      btn.classList.remove("is-copied");
-      btn.textContent = t("topbar.share");
-    }, 2000);
-  } catch (err) {
-    console.warn("Clipboard copy failed:", err);
-  }
-}
-
 function initMap() {
   map = L.map("map", {
     center: BRAZIL_CENTER,
@@ -249,9 +219,6 @@ function bindUI() {
       syncUrlState({ push: false });
     });
   });
-
-  // Shareable URL copy button
-  document.getElementById("btn-share-link").addEventListener("click", copyShareLink);
 
   // Info modal (<dialog>)
   const infoDialog = document.getElementById("info-dialog");
