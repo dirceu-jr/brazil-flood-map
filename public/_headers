@@ -3,9 +3,6 @@
 /data/catchments_simplified.geojson
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 
-/data/boundaries/*
-  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
-
 /favicon.svg
   Cache-Control: public, max-age=604800
 

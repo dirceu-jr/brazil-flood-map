@@ -2,7 +2,7 @@
 Offline preprocessing of CAMELS-BR v1.2 datasets into fast web-ready indices:
   - public/data/catchments_metadata.json: flood thresholds (Q50, Q90, Q95, Q99, Q2yr, Q5yr, Q10yr, Qmax)
   - public/data/catchments_simplified.geojson: simplified catchment boundaries for fast Leaflet overview
-  - public/data/boundaries/{gauge_id}.json: crisp per-catchment GeoJSON geometries for Worker HAND engine
+  - cache/boundaries/{gauge_id}.json: crisp per-catchment GeoJSON geometries for offline HAND precomputation
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from shapely.geometry import MultiPolygon, Polygon
 ROOT = Path(__file__).resolve().parent.parent
 INPUT_DIR = ROOT / "input-data"
 DATA_DIR = ROOT / "public" / "data"
-BOUNDARIES_DIR = DATA_DIR / "boundaries"
+BOUNDARIES_DIR = ROOT / "cache" / "boundaries"
 HAND_CACHE_DIR = ROOT / "cache" / "hand"
 POP_TIF_PATH = INPUT_DIR / "population" / "bra_pop_2025_CN_1km_R2025A_UA_v1.tif"
 POP_HAND_THRESHOLDS_M = [0.0, 0.5, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 15.0, 18.0, 25.0]
@@ -207,8 +207,15 @@ def compute_hand_population_curve(
     north: float,
     dx: float,
     dy: float,
+    pop_total: int | None = None,
 ) -> list[int] | None:
-    """Intersect a cached HAND grid with WorldPop 1 km to get cumulative residents at each HAND threshold."""
+    """Intersect a cached HAND grid with WorldPop 1 km to get cumulative residents at each HAND threshold.
+
+    Uses resolution-aware mass-conserving mapping:
+    - Fine HAND grids (< 950 m/px): splits each WorldPop 1 km cell evenly across its sub-km valid HAND pixels.
+    - Coarse HAND grids (>= 950 m/px): iterates over every non-zero WorldPop 1 km cell inside the basin bounds
+      and maps it to its containing HAND pixel so no 1 km population cells are skipped on large basins.
+    """
     if not hand_json_path.exists():
         return None
     try:
@@ -216,32 +223,69 @@ def compute_hand_population_curve(
         w = int(pkg["width"])
         h = int(pkg["height"])
         south_b, west_b, north_b, east_b = pkg["bounds"]
+        pixel_size_m = float(pkg.get("pixel_size_m") or 1000.0)
         hand_u16 = np.frombuffer(base64.b64decode(pkg["hand_u16_cm_b64"]), dtype=np.uint16).reshape((h, w))
     except Exception:
         return None
 
-    valid = hand_u16 != 65535
-    vr, vc = np.nonzero(valid)
-    if len(vr) == 0:
-        return None
-
-    lats = north_b - (vr / max(1, h - 1)) * (north_b - south_b)
-    lons = west_b + (vc / max(1, w - 1)) * (east_b - west_b)
-
     h_full, w_full = pop_arr.shape
-    pr = np.clip(np.floor((north - lats) / dy).astype(np.int32), 0, h_full - 1)
-    pc = np.clip(np.floor((lons - west) / dx).astype(np.int32), 0, w_full - 1)
 
-    # Mass-conserving allocation: split each WorldPop 1 km cell evenly among valid HAND pixels inside it
-    flat_idx = pr.astype(np.int64) * w_full + pc.astype(np.int64)
-    _, inv, counts = np.unique(flat_idx, return_inverse=True, return_counts=True)
-    pixel_pop = pop_arr[pr, pc] / counts[inv]
-    hand_m = hand_u16[vr, vc].astype(np.float32) / 100.0
+    if pixel_size_m < 950.0:
+        valid = hand_u16 != 65535
+        vr, vc = np.nonzero(valid)
+        if len(vr) == 0:
+            return None
 
+        lats = north_b - (vr / max(1, h - 1)) * (north_b - south_b)
+        lons = west_b + (vc / max(1, w - 1)) * (east_b - west_b)
+
+        pr = np.clip(np.floor((north - lats) / dy).astype(np.int32), 0, h_full - 1)
+        pc = np.clip(np.floor((lons - west) / dx).astype(np.int32), 0, w_full - 1)
+
+        flat_idx = pr.astype(np.int64) * w_full + pc.astype(np.int64)
+        _, inv, counts = np.unique(flat_idx, return_inverse=True, return_counts=True)
+        pixel_pop = pop_arr[pr, pc] / counts[inv]
+        hand_m = hand_u16[vr, vc].astype(np.float32) / 100.0
+    else:
+        r0 = max(0, int(np.floor((north - north_b) / dy)))
+        r1 = min(h_full, int(np.ceil((north - south_b) / dy)))
+        c0 = max(0, int(np.floor((west_b - west) / dx)))
+        c1 = min(w_full, int(np.ceil((east_b - west) / dx)))
+        if r1 <= r0 or c1 <= c0:
+            return [0] * len(POP_HAND_THRESHOLDS_M)
+
+        sub = pop_arr[r0:r1, c0:c1]
+        pr, pc = np.nonzero(sub > 0)
+        if len(pr) == 0:
+            return [0] * len(POP_HAND_THRESHOLDS_M)
+
+        lats = north - (r0 + pr + 0.5) * dy
+        lons = west + (c0 + pc + 0.5) * dx
+        hr = np.clip(
+            np.round((north_b - lats) / max(1e-9, north_b - south_b) * (h - 1)).astype(np.int32),
+            0,
+            h - 1,
+        )
+        hc = np.clip(
+            np.round((lons - west_b) / max(1e-9, east_b - west_b) * (w - 1)).astype(np.int32),
+            0,
+            w - 1,
+        )
+        hv = hand_u16[hr, hc]
+        valid = hv != 65535
+        if not np.any(valid):
+            return [0] * len(POP_HAND_THRESHOLDS_M)
+
+        pixel_pop = sub[pr[valid], pc[valid]]
+        hand_m = hv[valid].astype(np.float32) / 100.0
+
+    cap = pop_total if pop_total is not None else None
     curve: list[int] = []
     for thresh in POP_HAND_THRESHOLDS_M:
-        exposed = float(pixel_pop[hand_m <= thresh].sum())
-        curve.append(int(round(exposed)))
+        exposed = int(round(float(pixel_pop[hand_m <= thresh].sum())))
+        if cap is not None:
+            exposed = min(cap, exposed)
+        curve.append(exposed)
     return curve
 
 
@@ -310,7 +354,13 @@ def main() -> None:
             pop_total = compute_basin_population(geom, pop_arr, wp_west, wp_north, wp_dx, wp_dy)
             pop_density_km2 = round(pop_total / max(area_km2, 1.0), 2)
             pop_by_hand = compute_hand_population_curve(
-                HAND_CACHE_DIR / f"{gid}_v2.json", pop_arr, wp_west, wp_north, wp_dx, wp_dy
+                HAND_CACHE_DIR / f"{gid}_v2.json",
+                pop_arr,
+                wp_west,
+                wp_north,
+                wp_dx,
+                wp_dy,
+                pop_total=pop_total,
             )
             if pop_by_hand is not None:
                 hand_curve_count += 1

@@ -1,6 +1,6 @@
 """
 Cloudflare Python Worker entrypoint for Brazil Flood Map.
-- HTTP API (`fetch`): Read-only flood overview & on-demand/cached DEM/HAND endpoints.
+- HTTP API (`fetch`): Read-only flood overview & precomputed R2 DEM/HAND detail endpoints.
 - Cron Trigger (`scheduled`): Automated ANA HidroWebService OAuth + telemetry refresh into R2.
 - Static Frontend (`ASSETS`): Served directly from ./public by Cloudflare Workers Static Assets.
 """
@@ -22,10 +22,10 @@ from ana_client import (
     inspect_jwt_expiry,
     refresh_live_snapshot,
 )
-from hand_engine import get_or_compute_catchment_hand_json
 
 R2_LIVE_SNAPSHOT_KEY = "live/snapshot.json"
 R2_LIVE_OVERVIEW_KEY = "live/overview.json"
+R2_HAND_KEY_TEMPLATE = "cache/hand/{gid}_v2.json"
 DETAIL_PATH_RE = re.compile(r"^/api/catchment/([0-9A-Za-z_-]+)/detail$")
 API_CACHE_CONTROL = "public, max-age=60, stale-while-revalidate=300"
 ISOLATE_LIVE_TTL_S = 60.0
@@ -150,6 +150,18 @@ async def _load_metadata(env: Any) -> dict[str, dict[str, Any]]:
     return {}
 
 
+async def _load_hand_json(env: Any, gid: str) -> str | None:
+    """Read a precomputed HAND JSON package from R2 as a validated raw JSON string."""
+    raw = await _load_r2_text(env, R2_HAND_KEY_TEMPLATE.format(gid=gid))
+    if not raw:
+        return None
+    raw = raw.strip()
+    if raw.startswith("{") and raw.endswith("}"):
+        return raw
+    _log("warn", "r2_hand_invalid_json", gauge_id=gid)
+    return None
+
+
 async def _load_or_build_overview_raw(env: Any) -> str:
     """Return pre-built overview JSON from isolate/R2 cache, backfilling R2 once if absent."""
     global _OVERVIEW_RAW_CACHE
@@ -221,28 +233,16 @@ class Default(WorkerEntrypoint):
             if not meta:
                 return _json_response({"detail": f"Catchment {gid} not found"}, status=404)
 
-            async def _lazy_load_boundary() -> Any | None:
-                return await _load_asset_json(self.env, f"/data/boundaries/{gid}.json")
-
-            try:
-                station_info, (snapshot, _), hand_json = await asyncio.gather(
-                    _load_station_info(self.env),
-                    _load_live_snapshot(self.env),
-                    get_or_compute_catchment_hand_json(
-                        gauge_id=gid,
-                        gauge_lat=meta["gauge_lat"],
-                        gauge_lon=meta["gauge_lon"],
-                        load_boundary=_lazy_load_boundary,
-                        r2_bucket=getattr(self.env, "FLOOD_DATA", None),
-                    ),
-                )
-            except FileNotFoundError as exc:
-                return _json_response({"detail": str(exc)}, status=404)
-            except Exception as exc:
-                _log("error", "hand_compute_failed", gauge_id=gid, error=str(exc))
+            station_info, (snapshot, _), hand_json = await asyncio.gather(
+                _load_station_info(self.env),
+                _load_live_snapshot(self.env),
+                _load_hand_json(self.env, gid),
+            )
+            if hand_json is None:
+                _log("warn", "hand_r2_missing", gauge_id=gid)
                 return _json_response(
-                    {"detail": f"DEM/HAND computation failed: {exc}"},
-                    status=502,
+                    {"detail": f"Precomputed HAND data for catchment {gid} not found in R2"},
+                    status=503,
                 )
 
             live = snapshot.get("stations", {}).get(gid)

@@ -1,16 +1,14 @@
 """
-Cloudflare Python Worker compatible DEM -> D8 Flow Direction -> Drainage Network -> HAND engine.
-Uses free AWS Open Data Terrarium 30m elevation tiles (cached in Cloudflare R2),
-GeoJSON catchment polygons, and NumPy + Pillow (no SciPy/GDAL/rasterio/geopandas/shapely required).
+Offline DEM -> D8 Flow Direction -> Drainage Network -> HAND engine.
+Uses free AWS Open Data Terrarium 30m elevation tiles, GeoJSON catchment polygons,
+and NumPy + Pillow (no SciPy/GDAL/rasterio/geopandas/shapely required).
 """
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import heapq
 import io
-import json
 import math
 from collections import deque
 from typing import Any
@@ -19,26 +17,6 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 TERRARIUM_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
-
-
-def _to_py_bytes(buf: Any) -> bytes:
-    """Convert JS ArrayBuffer/Uint8Array (PyProxy), memoryview, or Python bytes to bytes."""
-    if isinstance(buf, bytes):
-        return buf
-    if hasattr(buf, "to_bytes"):
-        return buf.to_bytes()
-    return bytes(buf)
-
-
-async def _read_binary(obj: Any) -> bytes:
-    """Read raw bytes from either a workers.Response (`.bytes()`) or R2ObjectBody (`.arrayBuffer()`)."""
-    if hasattr(obj, "bytes") and callable(obj.bytes):
-        return _to_py_bytes(await obj.bytes())
-    if hasattr(obj, "arrayBuffer") and callable(obj.arrayBuffer):
-        return _to_py_bytes(await obj.arrayBuffer())
-    if hasattr(obj, "buffer") and callable(obj.buffer):
-        return _to_py_bytes(await obj.buffer())
-    raise TypeError(f"Unsupported binary response object: {type(obj).__name__}")
 
 
 def _iter_geojson_polygons(geom: dict[str, Any]) -> list[list[list[list[float]]]]:
@@ -111,88 +89,6 @@ def decode_terrarium_png(raw: bytes) -> np.ndarray:
     img = Image.open(io.BytesIO(raw)).convert("RGB")
     arr = np.asarray(img, dtype=np.float32)
     return (arr[:, :, 0] * 256.0 + arr[:, :, 1] + arr[:, :, 2] / 256.0) - 32768.0
-
-
-async def fetch_terrarium_tile(
-    sem: asyncio.Semaphore, z: int, x: int, y: int
-) -> np.ndarray:
-    """Fetch a 256x256 Terrarium PNG tile from AWS S3 and decode elevation in meters."""
-    from workers import fetch
-
-    url = TERRARIUM_URL.format(z=z, x=x, y=y)
-    async with sem:
-        resp = await fetch(url)
-        if resp.status != 200:
-            raise RuntimeError(f"Terrarium tile {z}/{x}/{y} returned HTTP {resp.status}")
-        raw = await _read_binary(resp)
-
-    return decode_terrarium_png(raw)
-
-
-async def fetch_dem_for_geojson(
-    geom: dict[str, Any], target_max_dim: int = 220
-) -> tuple[np.ndarray, list[float], float]:
-    """
-    Download and stitch Terrarium tiles covering GeoJSON `geom` (with 6% padding),
-    crop tightly to the padded bbox, and resample to <= target_max_dim pixels per side.
-    Returns (dem_m, [south, west, north, east], pixel_size_m).
-    """
-    minx, miny, maxx, maxy = geojson_bounds(geom)
-    pad_x = max((maxx - minx) * 0.06, 0.005)
-    pad_y = max((maxy - miny) * 0.06, 0.005)
-    w, s, e, n = minx - pad_x, miny - pad_y, maxx + pad_x, maxy + pad_y
-
-    z = choose_zoom_for_bounds(w, s, e, n, max_tiles=16)
-    tx0_f, ty1_f = lonlat_to_tile_xy(w, s, z)
-    tx1_f, ty0_f = lonlat_to_tile_xy(e, n, z)
-
-    tx0, tx1 = int(math.floor(tx0_f)), int(math.floor(tx1_f))
-    ty0, ty1 = int(math.floor(ty0_f)), int(math.floor(ty1_f))
-
-    coords = [(z, tx, ty) for ty in range(ty0, ty1 + 1) for tx in range(tx0, tx1 + 1)]
-    sem = asyncio.Semaphore(6)
-    tiles = await asyncio.gather(
-        *(fetch_terrarium_tile(sem, tz, tx, ty) for tz, tx, ty in coords)
-    )
-
-    nx = tx1 - tx0 + 1
-    ny = ty1 - ty0 + 1
-    mosaic = np.zeros((ny * 256, nx * 256), dtype=np.float32)
-    for (_, tx, ty), tile in zip(coords, tiles):
-        r0 = (ty - ty0) * 256
-        c0 = (tx - tx0) * 256
-        mosaic[r0 : r0 + 256, c0 : c0 + 256] = tile
-
-    px0 = max(0, int(round((tx0_f - tx0) * 256)))
-    px1 = min(mosaic.shape[1], int(round((tx1_f - tx0) * 256)))
-    py0 = max(0, int(round((ty0_f - ty0) * 256)))
-    py1 = min(mosaic.shape[0], int(round((ty1_f - ty0) * 256)))
-
-    cropped = mosaic[py0:py1, px0:px1]
-    h, w_px = cropped.shape
-    if h < 16 or w_px < 16:
-        cropped = mosaic
-        h, w_px = cropped.shape
-        west_lon, north_lat = tile_xy_to_lonlat(tx0, ty0, z)
-        east_lon, south_lat = tile_xy_to_lonlat(tx1 + 1, ty1 + 1, z)
-    else:
-        west_lon, north_lat = tile_xy_to_lonlat(tx0 + px0 / 256.0, ty0 + py0 / 256.0, z)
-        east_lon, south_lat = tile_xy_to_lonlat(tx0 + px1 / 256.0, ty0 + py1 / 256.0, z)
-
-    scale = min(1.0, target_max_dim / float(max(h, w_px)))
-    if scale < 0.99:
-        new_h = max(32, int(round(h * scale)))
-        new_w = max(32, int(round(w_px * scale)))
-        pil_f = Image.fromarray(cropped, mode="F").resize((new_w, new_h), Image.BILINEAR)
-        cropped = np.asarray(pil_f, dtype=np.float32)
-        h, w_px = cropped.shape
-
-    mid_lat = 0.5 * (south_lat + north_lat)
-    km_w = abs(east_lon - west_lon) * 111.32 * math.cos(math.radians(mid_lat))
-    km_h = abs(north_lat - south_lat) * 110.57
-    pixel_size_m = 0.5 * ((km_w * 1000.0 / w_px) + (km_h * 1000.0 / h))
-
-    return cropped, [south_lat, west_lon, north_lat, east_lon], pixel_size_m
 
 
 def rasterize_geojson_polygon(
@@ -686,51 +582,3 @@ def compute_hand_from_dem(
         "transect": transect,
         "boundary_geojson": boundary_geojson,
     }
-
-
-async def get_or_compute_catchment_hand_json(
-    gauge_id: str,
-    gauge_lat: float,
-    gauge_lon: float,
-    load_boundary: Any,
-    r2_bucket: Any = None,
-) -> str:
-    """
-    Return a catchment's serialized HAND JSON string from R2 cache if present;
-    otherwise lazily load its boundary, compute HAND from AWS Terrarium 30m DEM
-    tiles, persist the compact JSON to R2, and return it without extra JSON round-trips.
-    """
-    cache_key = f"cache/hand/{gauge_id}_v2.json"
-    if r2_bucket is not None:
-        try:
-            cached = await r2_bucket.get(cache_key)
-            if cached is not None:
-                raw_text = (await cached.text()).strip()
-                if raw_text.startswith("{") and raw_text.endswith("}"):
-                    return raw_text
-        except Exception:
-            pass
-
-    boundary_geojson = await load_boundary() if callable(load_boundary) else load_boundary
-    if not boundary_geojson:
-        raise FileNotFoundError(f"Boundary geometry for catchment {gauge_id} not found")
-
-    dem, bounds, pixel_size_m = await fetch_dem_for_geojson(
-        boundary_geojson, target_max_dim=220
-    )
-    result = compute_hand_from_dem(
-        gauge_id, gauge_lat, gauge_lon, boundary_geojson, dem, bounds, pixel_size_m
-    )
-    raw_json = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
-
-    if r2_bucket is not None:
-        try:
-            await r2_bucket.put(
-                cache_key,
-                raw_json,
-                httpMetadata={"contentType": "application/json; charset=utf-8"},
-            )
-        except Exception:
-            pass
-
-    return raw_json

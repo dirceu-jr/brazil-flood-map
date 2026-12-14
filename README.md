@@ -7,7 +7,7 @@ Interactive flood monitoring and inundation mapping web application for Brazil, 
 - **Nationwide Catchment Overview (897 Basins):** Browse, search (by river, municipality, state/UF, or ANA station code), and filter CAMELS-BR catchments by live flood severity (`Severe`, `Flood`, `Attention`, `Normal`, `Offline`).
 - **Automated ANA Telemetry via Cron Trigger:** A scheduled Worker (`*/30 * * * *`) authenticates automatically with ANA OAuth using Worker Secrets, polls active telemetric gauges (`HidroinfoanaSerieTelemetricaAdotada/v2`), classifies flood severity, and persists the latest snapshot to **Cloudflare R2** (`live/snapshot.json`). Manual UI refresh/token controls have been removed so credentials never touch the browser.
 - **Edge Static Assets (`public/`):** Frontend files (`index.html`, `style.css`, `script.js`, `i18n.js`) and baseline CAMELS-BR GeoJSON/metadata are served directly from Cloudflare's edge CDN with zero Worker invocations.
-- **Cloudflare-Ready 30 m DEM / HAND Engine:** Pure `NumPy` + `Pillow` (no `SciPy`, `GDAL`, `rasterio`, `geopandas`, or `shapely`) operating on pre-exported per-catchment GeoJSON boundaries (`public/data/boundaries/`), fetching AWS Open Data Terrarium tiles and caching both tiles and computed HAND grids in **R2**.
+- **Zero-Dependency Python Worker & Precomputed R2 HAND Grids:** All 897 catchments' 30 m DEM / HAND grids are precomputed offline (`scripts/precompute_hand.py` + `scripts/hand_engine.py`) and served directly from **Cloudflare R2** (`cache/hand/{gauge_id}_v2.json`) with exact **WorldPop 2025 × HAND** population curves — keeping the deployed Worker pure Python stdlib (< 50 KB) with near-instant cold starts and full Free-tier compatibility.
 - **Interactive Valley Cross-Section (A–A′) & Stage Simulator:** Drag endpoints **A** and **A′** on the Leaflet map to slice terrain and water depth across any valley, drag the HAND water-level slider to simulate inundation extent (`km²`, `%`, and estimated **WorldPop 2025** population at risk), and share direct links (`?basin=...&level=...&filter=...`).
 - **Live Auto-Refresh & Staleness Indicator:** Automatically polls `/api/overview` every 5 minutes while the tab is visible and surfaces an amber warning badge if the ANA snapshot is older than 90 minutes.
 - **Bilingual Interface:** Built-in `pt-BR` (default) and `en` language toggle (`public/i18n.js`).
@@ -17,29 +17,29 @@ Interactive flood monitoring and inundation mapping web application for Brazil, 
 ```text
 brazil-flood-map/
 ├── wrangler.jsonc              # Cloudflare Workers config (Python runtime, Assets, R2, Cron, Observability)
-├── pyproject.toml              # Python Worker dependencies (numpy, pillow, workers-py)
+├── pyproject.toml              # Python Worker config (stdlib-only runtime; workers-py dev CLI)
 ├── .dev.vars.example           # Local Worker secret template (ANA_IDENTIFICADOR, ANA_SENHA)
 ├── src/
 │   ├── entry.py                # WorkerEntrypoint: HTTP API (`fetch`) + ANA Cron Trigger (`scheduled`)
-│   ├── ana_client.py           # Async ANA OAuth + batch telemetry polling & flood classification
-│   └── hand_engine.py          # GeoJSON + 30 m Terrarium DEM -> D8 -> HAND engine with R2 caching
+│   └── ana_client.py           # Async ANA OAuth + batch telemetry polling & flood classification
 ├── public/                     # Cloudflare Workers Static Assets (served from edge)
+│   ├── _headers                # Edge Cache-Control headers for static GeoJSON & icons
 │   ├── index.html
 │   ├── style.css
 │   ├── script.js
 │   ├── i18n.js
 │   └── data/
 │       ├── catchments_simplified.geojson
-│       ├── catchments_metadata.json
+│       ├── catchments_metadata.json  # Includes exact WorldPop 2025 x HAND curves for all 897 basins
 │       ├── ana_station_info.json
-│       ├── live_snapshot.json  # Fallback seed snapshot before first Cron run
-│       └── boundaries/         # 897 crisp per-catchment GeoJSON polygons for HAND
+│       └── live_snapshot.json  # Fallback seed snapshot before first Cron run
 ├── scripts/
-│   ├── prepare_data.py         # Offline CAMELS-BR v1.2 preprocessing -> public/data/
+│   ├── hand_engine.py          # Offline 30 m Terrarium DEM -> D8 -> HAND engine (NumPy + Pillow)
+│   ├── prepare_data.py         # Offline CAMELS-BR v1.2 + WorldPop preprocessing -> public/data/
 │   ├── fetch_ana_live.py       # Optional offline CLI to refresh public/data/live_snapshot.json
-│   └── precompute_hand.py      # Optional offline HAND precomputation for R2 pre-warming
-├── input-data/                 # (Git-ignored) Raw CAMELS-BR v1.2 datasets from Zenodo
-├── cache/                      # (Git-ignored) Local Terrarium & HAND cache for offline scripts
+│   └── precompute_hand.py      # Offline HAND precomputation & Cloudflare R2 batch uploader
+├── input-data/                 # (Git-ignored) Raw CAMELS-BR v1.2 + WorldPop 2025 GeoTIFF
+├── cache/                      # (Git-ignored) Local boundaries, Terrarium tiles & HAND cache
 ├── INITIAL-PROMPT.md           # Original project prompt & architecture notes
 └── FUTURE-WORK.md              # Planned improvements & roadmap ideas
 ```
@@ -63,6 +63,8 @@ cp .dev.vars.example .dev.vars
 uv run pywrangler dev --test-scheduled
 ```
 
+> **Local dev note:** Local Wrangler starts with an empty local R2 store. To view basin details locally, either seed a few basins into local R2 (`python3 scripts/precompute_hand.py 58040000 64380000 --upload-only --local`) or connect to your remote R2 bucket.
+
 Open [http://localhost:8787](http://localhost:8787) in your browser.
 
 To trigger the ANA Cron job locally while `pywrangler dev --test-scheduled` is running:
@@ -81,13 +83,17 @@ npx wrangler r2 bucket create brazil-flood-map-data
 npx wrangler secret put ANA_IDENTIFICADOR
 npx wrangler secret put ANA_SENHA
 
-# 3. Deploy Worker + Static Assets + Cron Trigger
+# 3. Upload precomputed HAND JSON packages to your R2 bucket
+python3 scripts/precompute_hand.py --upload-only --bucket brazil-flood-map-data
+
+# 4. Deploy Worker + Static Assets + Cron Trigger
 uv run pywrangler deploy
 ```
 
-> **Workers Free vs. Paid Tier Notes:**
-> - **Cron subrequests:** The default `ANA_REFRESH_MODE = "telemetric"` makes ~42 outbound requests (1 OAuth + ~41 telemetry batches), fitting within even the 50-subrequest Free tier limit.
-> - **DEM/HAND CPU time:** Serving cached HAND JSONs from R2 uses minimal CPU and works on any plan. On-demand HAND computation (NumPy D8 + Priority-Flood on a cache miss) benefits from a Workers Paid plan; if deploying on the Free tier, you can precompute HAND files locally with `scripts/precompute_hand.py` and upload them to R2 under `cache/hand/`.
+> **Workers Free Tier Compatibility:**
+> - **Zero external dependencies:** The Worker uses only the Python standard library (< 50 KB bundle).
+> - **Cron subrequests:** `ANA_REFRESH_MODE = "telemetric"` stays within the 50-subrequest Free tier limit.
+> - **Sub-millisecond HAND reads:** Every basin detail request reads a precomputed JSON straight from R2 without on-demand DEM computation.
 
 ## API Endpoints (Read-Only)
 
@@ -98,27 +104,40 @@ All manual refresh and token-configuration endpoints have been removed; live ANA
 | `GET` | `/api/health` | Service status, catchment count, live station count, and snapshot source (`r2` / `assets_seed`) |
 | `GET` | `/api/overview` | Pre-built overview of all 897 catchments sorted by live flood severity (written by Cron to R2) |
 | `GET` | `/data/catchments_simplified.geojson` | Simplified 897-catchment GeoJSON served directly from Cloudflare Static Assets |
-| `GET` | `/api/catchment/{gauge_id}/detail` | Catchment metadata, live 48 h telemetry, and cached/computed DEM/HAND package |
+| `GET` | `/api/catchment/{gauge_id}/detail` | Catchment metadata, live 48 h telemetry, and precomputed R2 DEM/HAND package |
 
-## Offline Data Pipelines (Optional)
+## Offline Data Pipelines & HAND Precomputation
 
-Rebuilding baseline datasets from raw [CAMELS-BR v1.2](https://zenodo.org/records/15025488) archives extracted into `./input-data/`:
+### Precompute All 897 HAND Grids & Exact Population Curves (Recommended)
+
+Precomputing HAND grids offline gives **instant basin loading** from Cloudflare R2 (zero on-demand DEM computation in the Worker) and replaces the uniform-density fallback with exact pixel-level **WorldPop 2025 × HAND** population curves (`pop_by_hand`) for all 897 catchments:
 
 ```bash
-# Rebuild public/data/ metadata, simplified GeoJSON, and 897 per-catchment boundaries
+# 1. Precompute compact HAND JSON packages for all 897 basins into cache/hand/
+#    (resumable: skips already-computed basins; use --live-only for live stations only)
+python3 scripts/precompute_hand.py --all --workers 6
+
+# 2. Rebuild public/data/catchments_metadata.json (computes exact WorldPop x HAND
+#    population curves for every basin present in cache/hand/)
+#    Requires raw CAMELS-BR v1.2 + WorldPop 2025 1 km GeoTIFF in ./input-data/
 python3 scripts/prepare_data.py
 
-# Optionally refresh the seed snapshot locally
-python3 scripts/fetch_ana_live.py --mode=telemetric
+# 3. Upload all precomputed HAND JSON packages to your Cloudflare R2 bucket
+python3 scripts/precompute_hand.py --upload-only --bucket brazil-flood-map-data
 
-# Optionally precompute HAND JSON packages locally (into cache/hand/) for R2 upload
-python3 scripts/precompute_hand.py --live-only
+# 4. Redeploy so the updated catchments_metadata.json is published to Static Assets
+uv run pywrangler deploy
 ```
+
+> **Optional local snapshot seed:** To refresh the static fallback seed (`public/data/live_snapshot.json`) locally:
+> ```bash
+> python3 scripts/fetch_ana_live.py --mode=telemetric
+> ```
 
 ## Methodology & Caveats
 
 - **Flood Classification:** Live ANA discharge (`vazão`) is compared against historical CAMELS-BR percentiles and Gumbel Type I return periods (`Q90`, bankfull / `Q2yr`, `Q5yr`, `Q10yr`). Overbank depth is estimated via regional hydraulic geometry scaling relative to estimated bankfull depth.
-- **DEM Choice & 30 m Alternatives:** `src/hand_engine.py` uses **AWS Open Data Terrarium (~30 m)** RGB PNG tiles (primarily NASA SRTM C-band radar in Brazil) because they are fully open, unauthenticated, and lightweight enough for on-demand Cloudflare Python Worker execution. Because SRTM is a Digital Surface Model (DSM) with residual forest-canopy and building bias, future offline HAND precomputation pipelines can swap in higher-accuracy **30 m** elevation models for Brazil:
+- **DEM Choice & 30 m Alternatives:** `scripts/hand_engine.py` uses **AWS Open Data Terrarium (~30 m)** RGB PNG tiles (primarily NASA SRTM C-band radar in Brazil) because they are open and unauthenticated. Because SRTM is a Digital Surface Model (DSM) with residual forest-canopy and building bias, the offline precomputation pipeline can swap in higher-accuracy bare-earth **30 m** elevation models for Brazil:
   - **FABDEM (30 m)** (*Forest And Buildings removed Copernicus DEM*): Copernicus GLO-30 with tree canopies and buildings removed via ML — significantly improves floodplain accuracy along forested Brazilian riverbanks (open for non-commercial use).
   - **ANADEM (30 m)** (IPH/UFRGS): Open South American bare-earth DTM derived from Copernicus GLO-30, specifically calibrated for Brazilian river basins.
   - **Copernicus GLO-30 (30 m)**: Fully open, newer global radar DEM with better vertical accuracy than 2000-era SRTM (still a DSM unless vegetation-corrected via FABDEM/ANADEM).
