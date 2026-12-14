@@ -671,9 +671,11 @@ function updateSelectedBasinStaticLabels(detail) {
   document.getElementById("map-basin-subtitle").textContent = `${meta.gauge_name} · ${
     info.rio_nome || meta.gauge_region
   }${info.municipio_nome ? ` (${info.municipio_nome}/${info.uf})` : ""}`;
-  document.getElementById("map-area-badge").textContent = t("map.areaBadge", {
+  const areaBadge = document.getElementById("map-area-badge");
+  areaBadge.textContent = t("map.areaBadge", {
     area: fmtNum(meta.area_km2, 1),
   });
+  areaBadge.hidden = false;
   document.getElementById("legend-bankfull-label").textContent = t("map.legend.gaugeBankfull", {
     m: fmtNum(bankfull, 1),
   });
@@ -694,9 +696,11 @@ async function selectBasin(gaugeId, { initialLevel = null, pushHistory = true } 
     document.getElementById("map-basin-subtitle").textContent = `${summary.gauge_name} · ${
       summary.rio_nome || summary.gauge_region
     }${summary.municipio_nome ? ` (${summary.municipio_nome}/${summary.uf})` : ""}`;
-    document.getElementById("map-area-badge").textContent = t("map.areaBadge", {
+    const areaBadge = document.getElementById("map-area-badge");
+    areaBadge.textContent = t("map.areaBadge", {
       area: fmtNum(summary.area_km2, 1),
     });
+    areaBadge.hidden = false;
   }
 
   setMapLoading(true, t("map.loadingBasin"));
@@ -794,7 +798,9 @@ function clearSelectedBasinView({ syncUrl = false } = {}) {
   highlightActiveListItem();
   document.getElementById("btn-fit-basin").hidden = true;
   document.getElementById("map-basin-subtitle").textContent = t("map.selectPrompt");
-  document.getElementById("map-area-badge").textContent = t("map.areaPlaceholder");
+  const areaBadge = document.getElementById("map-area-badge");
+  areaBadge.textContent = "";
+  areaBadge.hidden = true;
   document.getElementById("legend-bankfull-label").textContent = t("map.legend.gaugeDefault");
   renderEmptyInspectorState();
   if (syncUrl) {
