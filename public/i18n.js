@@ -81,6 +81,7 @@ const TRANSLATIONS = {
 
     "cs.title": "Perfil Transversal do Vale (A–A′)",
     "cs.dragHint": "Arraste os pontos A / A′ no mapa para reposicionar",
+    "cs.emptyPrompt": "Selecione uma bacia no mapa ou na lista para visualizar o perfil e a inundação",
     "cs.meta": "Extensão {km} km · DEM {px} m/px{custom}",
     "cs.customSuffix": " · Corte A–A′ personalizado",
     "cs.unit": "Elevação HAND (m)",
@@ -116,6 +117,7 @@ const TRANSLATIONS = {
 
     "hydro.title": "Telemetria ANA (48h) e Referências CAMELS-BR",
     "hydro.subtitleDefault": "Cota, vazão e períodos de retorno históricos",
+    "hydro.emptyPrompt": "Selecione uma bacia para ver a série telemétrica ANA (48h) e os limiares históricos",
     "hydro.subtitleLive": "Última leitura ANA: {ts} ({n} amostras telemétricas em 48h)",
     "hydro.subtitleOffline": "Estação sem transmissão telemétrica ativa; exibindo estatísticas históricas CAMELS-BR",
     "hydro.noLiveSeries": "Sem leituras telemétricas nas últimas 48h para a estação {id}. Use o controle acima para simular a cheia.",
@@ -216,6 +218,7 @@ const TRANSLATIONS = {
 
     "cs.title": "Valley Cross-Section (A–A′)",
     "cs.dragHint": "Drag A / A′ handles on the map to relocate",
+    "cs.emptyPrompt": "Select a basin on the map or sidebar to view the valley profile and inundation",
     "cs.meta": "Span {km} km · DEM {px} m/px{custom}",
     "cs.customSuffix": " · Custom A–A′",
     "cs.unit": "HAND elevation (m)",
@@ -251,6 +254,7 @@ const TRANSLATIONS = {
 
     "hydro.title": "Live ANA 48h Telemetry & CAMELS-BR Baselines",
     "hydro.subtitleDefault": "Observed stage, discharge, and historical return periods",
+    "hydro.emptyPrompt": "Select a basin to view 48h ANA telemetry and CAMELS-BR historical thresholds",
     "hydro.subtitleLive": "Latest ANA reading: {ts} ({n} telemetric samples in 48h)",
     "hydro.subtitleOffline": "Station has no active ANA telemetric feed; showing CAMELS-BR historical statistics",
     "hydro.noLiveSeries": "No live 48h telemetric readings for station {id}. Use the slider above to simulate flood depth.",
