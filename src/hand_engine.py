@@ -705,8 +705,8 @@ async def get_or_compute_catchment_hand_json(
         try:
             cached = await r2_bucket.get(cache_key)
             if cached is not None:
-                raw_text = await cached.text()
-                if raw_text and raw_text.lstrip().startswith("{"):
+                raw_text = (await cached.text()).strip()
+                if raw_text.startswith("{") and raw_text.endswith("}"):
                     return raw_text
         except Exception:
             pass

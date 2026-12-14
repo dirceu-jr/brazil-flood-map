@@ -87,6 +87,15 @@ async def _load_r2_text(env: Any, key: str) -> str | None:
         return None
 
 
+async def _put_r2_json_text(bucket: Any, key: str, raw_json: str) -> None:
+    """Write a pre-serialized JSON string to R2 (wrapped as a Python coroutine for asyncio.gather)."""
+    await bucket.put(
+        key,
+        raw_json,
+        httpMetadata={"contentType": "application/json; charset=utf-8"},
+    )
+
+
 async def _load_r2_json(env: Any, key: str) -> Any | None:
     raw = await _load_r2_text(env, key)
     if not raw:
@@ -151,9 +160,11 @@ async def _load_or_build_overview_raw(env: Any) -> str:
             return raw
 
     r2_raw = await _load_r2_text(env, R2_LIVE_OVERVIEW_KEY)
-    if r2_raw and r2_raw.lstrip().startswith("{"):
-        _OVERVIEW_RAW_CACHE = (now, r2_raw)
-        return r2_raw
+    if r2_raw:
+        r2_raw = r2_raw.strip()
+        if r2_raw.startswith("{") and r2_raw.endswith("}"):
+            _OVERVIEW_RAW_CACHE = (now, r2_raw)
+            return r2_raw
 
     # Cold-deploy fallback before the next Cron run populates live/overview.json
     metadata, station_info, (snapshot, snap_source) = await asyncio.gather(
@@ -168,11 +179,7 @@ async def _load_or_build_overview_raw(env: Any) -> str:
     bucket = getattr(env, "FLOOD_DATA", None)
     if bucket is not None and snap_source == "r2":
         try:
-            await bucket.put(
-                R2_LIVE_OVERVIEW_KEY,
-                raw,
-                httpMetadata={"contentType": "application/json; charset=utf-8"},
-            )
+            await _put_r2_json_text(bucket, R2_LIVE_OVERVIEW_KEY, raw)
         except Exception as exc:
             _log("warn", "r2_overview_backfill_failed", error=str(exc))
 
@@ -303,11 +310,10 @@ class Default(WorkerEntrypoint):
 
             snapshot_raw = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"))
             overview_raw = json.dumps(overview_payload, ensure_ascii=False, separators=(",", ":"))
-            json_meta = {"contentType": "application/json; charset=utf-8"}
 
             await asyncio.gather(
-                bucket.put(R2_LIVE_SNAPSHOT_KEY, snapshot_raw, httpMetadata=json_meta),
-                bucket.put(R2_LIVE_OVERVIEW_KEY, overview_raw, httpMetadata=json_meta),
+                _put_r2_json_text(bucket, R2_LIVE_SNAPSHOT_KEY, snapshot_raw),
+                _put_r2_json_text(bucket, R2_LIVE_OVERVIEW_KEY, overview_raw),
             )
             now = time.monotonic()
             _SNAPSHOT_CACHE = (now, snapshot, "r2")
