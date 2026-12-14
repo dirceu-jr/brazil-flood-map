@@ -32,6 +32,8 @@ const STATE = {
   basemap: "light",
   lastOverviewFetchMs: 0,
   isRefreshingOverview: false,
+  crossSectionPlot: null,
+  hydrographPlot: null,
 };
 
 // Leaflet layers & handles
@@ -245,6 +247,19 @@ function bindUI() {
     STATE.searchQuery = e.target.value.trim().toLowerCase();
     renderBasinList();
   });
+
+  // Interactive hover tooltips for both charts (mouse + touch)
+  const csSvg = document.getElementById("cross-section-svg");
+  csSvg.addEventListener("pointermove", handleCrossSectionHover);
+  csSvg.addEventListener("pointerdown", handleCrossSectionHover);
+  csSvg.addEventListener("pointerleave", hideCrossSectionHover);
+  csSvg.addEventListener("pointercancel", hideCrossSectionHover);
+
+  const hySvg = document.getElementById("hydrograph-svg");
+  hySvg.addEventListener("pointermove", handleHydrographHover);
+  hySvg.addEventListener("pointerdown", handleHydrographHover);
+  hySvg.addEventListener("pointerleave", hideHydrographHover);
+  hySvg.addEventListener("pointercancel", hideHydrographHover);
 
   // All Brazil overview button + topbar brand home link
   const goToBrazilOverview = () => {
@@ -789,12 +804,21 @@ function renderEmptyInspectorState() {
   document.getElementById("baseline-meter").innerHTML = "";
   document.getElementById("station-facts").innerHTML = "";
 
-  document.getElementById("cross-section-svg").innerHTML = "";
+  STATE.crossSectionPlot = null;
+  STATE.hydrographPlot = null;
+
+  const csSvg = document.getElementById("cross-section-svg");
+  csSvg.innerHTML = "";
+  csSvg.classList.remove("is-interactive");
+  hideCrossSectionHover();
   const csEmpty = document.getElementById("cross-section-empty");
   csEmpty.textContent = t("cs.emptyPrompt");
   csEmpty.hidden = false;
 
-  document.getElementById("hydrograph-svg").innerHTML = "";
+  const hySvg = document.getElementById("hydrograph-svg");
+  hySvg.innerHTML = "";
+  hySvg.classList.remove("is-interactive");
+  hideHydrographHover();
   const hyEmpty = document.getElementById("hydrograph-empty");
   hyEmpty.textContent = t("hydro.emptyPrompt");
   hyEmpty.hidden = false;
@@ -1398,7 +1422,29 @@ function renderCrossSection() {
     <text x="${W - padR - 2}" y="${padT - 7}" text-anchor="end" fill="#4b5563" font-size="11" font-weight="700">A&prime;</text>
 
     ${xTicksHtml}
+    <g id="cross-section-hover-layer" style="display:none;pointer-events:none"></g>
   `;
+
+  svg.classList.add("is-interactive");
+  STATE.crossSectionPlot = {
+    W,
+    H,
+    padL,
+    padR,
+    padT,
+    padB,
+    plotW,
+    plotH,
+    dists,
+    heights,
+    minX,
+    maxX,
+    xSpan,
+    yMax,
+    wl,
+    bankfull,
+  };
+  hideCrossSectionHover();
 }
 
 function finalizeWaterSeg(seg, yWater, polys, topLines) {
@@ -1515,9 +1561,30 @@ function renderHydrographAndBaselines(detail) {
       )}</text>
       <text x="${pL}" y="${H - 6}" fill="#6b7280" font-size="10" font-family="JetBrains Mono, monospace">${firstLbl}</text>
       <text x="${W - pR}" y="${H - 6}" text-anchor="end" fill="#6b7280" font-size="10" font-family="JetBrains Mono, monospace">${lastLbl}</text>
+      <g id="hydrograph-hover-layer" style="display:none;pointer-events:none"></g>
     `;
+
+    svg.classList.add("is-interactive");
+    STATE.hydrographPlot = {
+      W,
+      H,
+      pL,
+      pR,
+      pT,
+      pB,
+      pw,
+      ph,
+      series,
+      useQ,
+      minV,
+      vSpan,
+    };
+    hideHydrographHover();
   } else {
     svg.innerHTML = "";
+    svg.classList.remove("is-interactive");
+    STATE.hydrographPlot = null;
+    hideHydrographHover();
     hyEmpty.textContent = t("hydro.noLiveSeries", { id: meta.gauge_id });
     hyEmpty.hidden = false;
   }
@@ -1577,6 +1644,230 @@ function renderHydrographAndBaselines(detail) {
       return `<div><dt>${escapeHtml(k)}</dt><dd>${valHtml}</dd></div>`;
     })
     .join("");
+}
+
+// --- Interactive Chart Hover Tooltips ---
+function positionChartTooltip(wrapEl, tipEl, svgEl, svgX, svgY, svgW, svgH) {
+  const wrapRect = wrapEl.getBoundingClientRect();
+  const svgRect = svgEl.getBoundingClientRect();
+  if (!svgRect.width || !svgRect.height) return;
+
+  const px = svgRect.left - wrapRect.left + (svgX / svgW) * svgRect.width;
+  const py = svgRect.top - wrapRect.top + (svgY / svgH) * svgRect.height;
+
+  tipEl.hidden = false;
+  const tipW = tipEl.offsetWidth || 168;
+  const tipH = tipEl.offsetHeight || 64;
+  const pad = 6;
+  const gap = 12;
+
+  const preferRight = px < wrapRect.width * 0.56;
+  let left = preferRight ? px + gap : px - tipW - gap;
+  left = Math.max(pad, Math.min(wrapRect.width - tipW - pad, left));
+
+  let top = py - tipH * 0.5;
+  top = Math.max(pad, Math.min(wrapRect.height - tipH - pad, top));
+
+  tipEl.style.left = `${left.toFixed(1)}px`;
+  tipEl.style.top = `${top.toFixed(1)}px`;
+}
+
+function hideCrossSectionHover() {
+  const tip = document.getElementById("cross-section-tooltip");
+  if (tip) tip.hidden = true;
+  const layer = document.getElementById("cross-section-hover-layer");
+  if (layer) layer.style.display = "none";
+}
+
+function handleCrossSectionHover(e) {
+  const plot = STATE.crossSectionPlot;
+  if (!plot || !plot.dists.length) return;
+
+  const svg = document.getElementById("cross-section-svg");
+  const rect = svg.getBoundingClientRect();
+  if (!rect.width) return;
+
+  const rawSvgX = ((e.clientX - rect.left) / rect.width) * plot.W;
+  if (rawSvgX < plot.padL - 8 || rawSvgX > plot.W - plot.padR + 8) {
+    hideCrossSectionHover();
+    return;
+  }
+
+  const clampedX = Math.max(plot.padL, Math.min(plot.W - plot.padR, rawSvgX));
+  const targetDist = plot.minX + ((clampedX - plot.padL) / plot.plotW) * plot.xSpan;
+
+  let bestIdx = 0;
+  let bestDiff = Math.abs(plot.dists[0] - targetDist);
+  for (let i = 1; i < plot.dists.length; i++) {
+    const diff = Math.abs(plot.dists[i] - targetDist);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestIdx = i;
+    }
+  }
+
+  const d = plot.dists[bestIdx];
+  const h = plot.heights[bestIdx];
+  const sx = plot.padL + ((d - plot.minX) / plot.xSpan) * plot.plotW;
+  const sy = (val) => plot.padT + plot.plotH - (Math.min(val, plot.yMax) / plot.yMax) * plot.plotH;
+  const yTerrain = sy(h);
+  const depth = plot.wl - h;
+  const isFlooded = depth > 0.02;
+  const yWater = sy(plot.wl);
+
+  const layer = document.getElementById("cross-section-hover-layer");
+  if (layer) {
+    layer.style.display = "";
+    layer.innerHTML = `
+      <line x1="${sx.toFixed(1)}" y1="${plot.padT}" x2="${sx.toFixed(1)}" y2="${(
+      plot.padT + plot.plotH
+    ).toFixed(1)}" stroke="#64748b" stroke-width="1" stroke-dasharray="3 3" />
+      ${
+        isFlooded
+          ? `<line x1="${sx.toFixed(1)}" y1="${yWater.toFixed(1)}" x2="${sx.toFixed(
+              1
+            )}" y2="${yTerrain.toFixed(1)}" stroke="#2563eb" stroke-width="2.4" />
+             <circle cx="${sx.toFixed(1)}" cy="${yWater.toFixed(
+              1
+            )}" r="3.6" fill="#3b78f6" stroke="#ffffff" stroke-width="1.4" />`
+          : ""
+      }
+      <circle cx="${sx.toFixed(1)}" cy="${yTerrain.toFixed(
+      1
+    )}" r="4" fill="#111827" stroke="#ffffff" stroke-width="1.6" />
+    `;
+  }
+
+  const distStr =
+    Math.abs(d) < 0.05 ? "0 km" : `${d > 0 ? "+" : ""}${fmtNum(d, 1)} km`;
+  const statusRow = isFlooded
+    ? `<div class="chart-tooltip-row">
+         <span class="chart-tooltip-k"><span class="chart-tooltip-dot" style="background:#3b78f6"></span>${escapeHtml(
+           t("cs.tipWaterDepth")
+         )}</span>
+         <span class="chart-tooltip-v is-water">${fmtNum(depth, 1)} m</span>
+       </div>`
+    : `<div class="chart-tooltip-row">
+         <span class="chart-tooltip-k"><span class="chart-tooltip-dot" style="background:#94a3b8"></span>${escapeHtml(
+           t("cs.tipDry")
+         )}</span>
+         <span class="chart-tooltip-v is-dry">${escapeHtml(
+           t("cs.tipAboveWater", { m: fmtNum(Math.max(0, h - plot.wl), 1) })
+         )}</span>
+       </div>`;
+
+  const tip = document.getElementById("cross-section-tooltip");
+  tip.innerHTML = `
+    <div class="chart-tooltip-head">${escapeHtml(distStr)}</div>
+    <div class="chart-tooltip-row">
+      <span class="chart-tooltip-k"><span class="chart-tooltip-dot" style="background:#428352"></span>${escapeHtml(
+        t("cs.tipTerrain")
+      )}</span>
+      <span class="chart-tooltip-v">${fmtNum(h, 1)} m</span>
+    </div>
+    ${statusRow}
+  `;
+
+  positionChartTooltip(
+    svg.parentElement,
+    tip,
+    svg,
+    sx,
+    isFlooded ? (yWater + yTerrain) / 2 : yTerrain,
+    plot.W,
+    plot.H
+  );
+}
+
+function hideHydrographHover() {
+  const tip = document.getElementById("hydrograph-tooltip");
+  if (tip) tip.hidden = true;
+  const layer = document.getElementById("hydrograph-hover-layer");
+  if (layer) layer.style.display = "none";
+}
+
+function handleHydrographHover(e) {
+  const plot = STATE.hydrographPlot;
+  if (!plot || plot.series.length < 2) return;
+
+  const svg = document.getElementById("hydrograph-svg");
+  const rect = svg.getBoundingClientRect();
+  if (!rect.width) return;
+
+  const rawSvgX = ((e.clientX - rect.left) / rect.width) * plot.W;
+  if (rawSvgX < plot.pL - 8 || rawSvgX > plot.W - plot.pR + 8) {
+    hideHydrographHover();
+    return;
+  }
+
+  const clampedX = Math.max(plot.pL, Math.min(plot.W - plot.pR, rawSvgX));
+  const frac = (clampedX - plot.pL) / plot.pw;
+  const idx = Math.max(
+    0,
+    Math.min(plot.series.length - 1, Math.round(frac * (plot.series.length - 1)))
+  );
+  const pt = plot.series[idx];
+  const sx = plot.pL + (idx / (plot.series.length - 1)) * plot.pw;
+  const primaryVal = plot.useQ ? pt.vazao_m3s : pt.cota_m;
+  const sy =
+    primaryVal != null
+      ? plot.pT + plot.ph - ((primaryVal - plot.minV) / plot.vSpan) * plot.ph
+      : plot.pT + plot.ph * 0.5;
+
+  const layer = document.getElementById("hydrograph-hover-layer");
+  if (layer) {
+    layer.style.display = "";
+    layer.innerHTML = `
+      <line x1="${sx.toFixed(1)}" y1="${plot.pT}" x2="${sx.toFixed(1)}" y2="${(
+      plot.pT + plot.ph
+    ).toFixed(1)}" stroke="#64748b" stroke-width="1" stroke-dasharray="3 3" />
+      ${
+        primaryVal != null
+          ? `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(
+              1
+            )}" r="4.2" fill="#2563eb" stroke="#ffffff" stroke-width="1.6" />`
+          : ""
+      }
+    `;
+  }
+
+  const rows = [];
+  if (pt.vazao_m3s != null) {
+    rows.push(
+      `<div class="chart-tooltip-row">
+         <span class="chart-tooltip-k"><span class="chart-tooltip-dot" style="background:#3b78f6"></span>${escapeHtml(
+           t("hydro.tipDischarge")
+         )}</span>
+         <span class="chart-tooltip-v">${fmtNum(pt.vazao_m3s, 1)} m³/s</span>
+       </div>`
+    );
+  }
+  if (pt.cota_m != null) {
+    rows.push(
+      `<div class="chart-tooltip-row">
+         <span class="chart-tooltip-k"><span class="chart-tooltip-dot" style="background:#60a5fa"></span>${escapeHtml(
+           t("hydro.tipStage")
+         )}</span>
+         <span class="chart-tooltip-v">${fmtNum(pt.cota_m, 2)} m</span>
+       </div>`
+    );
+  }
+  rows.push(
+    `<div class="chart-tooltip-row">
+       <span class="chart-tooltip-k"><span class="chart-tooltip-dot" style="background:#93c5fd"></span>${escapeHtml(
+         t("hydro.tipRain")
+       )}</span>
+       <span class="chart-tooltip-v is-water">${fmtNum(pt.chuva_mm || 0, 1)} mm</span>
+     </div>`
+  );
+
+  const tip = document.getElementById("hydrograph-tooltip");
+  tip.innerHTML = `
+    <div class="chart-tooltip-head">${escapeHtml(fmtDate(pt.ts))}</div>
+    ${rows.join("")}
+  `;
+
+  positionChartTooltip(svg.parentElement, tip, svg, sx, sy, plot.W, plot.H);
 }
 
 // --- Helpers ---

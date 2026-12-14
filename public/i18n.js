@@ -91,6 +91,10 @@ const TRANSLATIONS = {
     "cs.simCallout": "sim {m} m",
     "cs.cotaCallout": "cota {cota} m (+{wl} m do leito)",
     "cs.handCallout": "+{wl} m do leito",
+    "cs.tipTerrain": "Terreno",
+    "cs.tipWaterDepth": "Lâmina d'água",
+    "cs.tipDry": "Seco",
+    "cs.tipAboveWater": "+{m} m acima da água",
 
     "sim.label": "Nível acima do leito:",
     "sim.sliderAria": "Simular nível d'água em metros acima do canal do rio",
@@ -129,6 +133,9 @@ const TRANSLATIONS = {
     "hydro.q90": "Vazão Alta",
     "hydro.qbf": "Calha Cheia (~2a)",
     "hydro.q10": "Cheia 10 anos",
+    "hydro.tipDischarge": "Vazão",
+    "hydro.tipStage": "Cota",
+    "hydro.tipRain": "Chuva (1h)",
 
     "facts.code": "Código ANA",
     "facts.codeLinkTitle": "Abrir estação {id} no portal HidroWeb da ANA (nova aba)",
@@ -242,6 +249,10 @@ const TRANSLATIONS = {
     "cs.simCallout": "sim {m} m",
     "cs.cotaCallout": "stage {cota} m (+{wl} m above bed)",
     "cs.handCallout": "+{wl} m above bed",
+    "cs.tipTerrain": "Terrain",
+    "cs.tipWaterDepth": "Water depth",
+    "cs.tipDry": "Dry",
+    "cs.tipAboveWater": "+{m} m above water",
 
     "sim.label": "Height above riverbed:",
     "sim.sliderAria": "Simulate flood water level in meters above river channel",
@@ -280,6 +291,9 @@ const TRANSLATIONS = {
     "hydro.q90": "High Flow",
     "hydro.qbf": "Bankfull (~2yr)",
     "hydro.q10": "10-yr Flood",
+    "hydro.tipDischarge": "Discharge",
+    "hydro.tipStage": "Stage",
+    "hydro.tipRain": "Rain (1h)",
 
     "facts.code": "ANA Code",
     "facts.codeLinkTitle": "Open station {id} on ANA HidroWeb portal (opens in new tab)",
