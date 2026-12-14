@@ -110,8 +110,8 @@ const TRANSLATIONS = {
     "sim.offlineSub": "Estação convencional / sem telemetria",
     "sim.popAtRisk": "População Estimada em Risco",
     "sim.popValue": "~{n} habitantes",
-    "sim.popSubHand": "{pct}% de {total} habitantes · WorldPop 2025 × HAND",
-    "sim.popSubDensity": "{pct}% de {total} habitantes · Estimativa WorldPop 2025",
+    "sim.popSubHand": "{pct}% de {total} habitantes · Estimativa",
+    "sim.popSubDensity": "{pct}% de {total} habitantes · Estimativa",
     "sim.popUnavailable": "Dados populacionais indisponíveis",
 
     "hydro.title": "Telemetria ANA (48h) e Referências CAMELS-BR",
@@ -261,8 +261,8 @@ const TRANSLATIONS = {
     "sim.offlineSub": "Offline / conventional gauge",
     "sim.popAtRisk": "Estimated Population at Risk",
     "sim.popValue": "~{n} residents",
-    "sim.popSubHand": "{pct}% of {total} residents · WorldPop 2025 × HAND",
-    "sim.popSubDensity": "{pct}% of {total} residents · WorldPop 2025 estimate",
+    "sim.popSubHand": "{pct}% of {total} residents · Estimate",
+    "sim.popSubDensity": "{pct}% of {total} residents · Estimate",
     "sim.popUnavailable": "Population data unavailable",
 
     "hydro.title": "Live ANA 48h Telemetry & CAMELS-BR Baselines",
