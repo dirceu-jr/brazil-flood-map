@@ -244,8 +244,7 @@ img {
 }
 
 .topbar .share-btn,
-.topbar .info-btn,
-.topbar .github-link {
+.topbar .info-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1088,10 +1087,10 @@ html:has(dialog.info-dialog:modal) {
 
 .info-dialog-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 16px 18px 14px;
+  padding: 14px 18px;
   border-bottom: 1px solid var(--border-subtle);
 }
 
@@ -1108,12 +1107,6 @@ html:has(dialog.info-dialog:modal) {
   font-weight: 700;
   letter-spacing: -0.015em;
   line-height: 1.25;
-}
-
-.info-dialog-sub {
-  margin: 2px 0 0;
-  font-size: 11.5px;
-  color: var(--text-muted);
 }
 
 .dialog-close-btn {
@@ -1192,10 +1185,25 @@ html:has(dialog.info-dialog:modal) {
 
 .info-dialog-footer {
   display: flex;
-  justify-content: flex-end;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   padding: 12px 18px;
   border-top: 1px solid var(--border-subtle);
   background: #fafafa;
+}
+
+.info-github-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  block-size: 32px;
+  padding: 0 12px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  font-weight: 500;
+  text-decoration: none;
 }
 
 .info-close-footer-btn {

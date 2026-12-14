@@ -6,7 +6,6 @@ const TRANSLATIONS = {
   "pt-BR": {
     "meta.title": "Mapa de Áreas Inundadas do Brasil — CAMELS-BR × ANA × DEM/HAND",
     "brand.title": "Mapa de Áreas Inundadas",
-    "brand.sub": "Bacias CAMELS-BR · Telemetria ANA ao Vivo · DEM / HAND 30m",
     "brand.homeAria": "Mapa de Áreas Inundadas — Ver todo o Brasil",
 
     "kpi.groupAria": "Filtrar bacias por situação de cheia ao vivo",
@@ -143,6 +142,7 @@ const TRANSLATIONS = {
     "facts.population": "População da Bacia",
 
     "info.title": "Sobre os Dados e Metodologia",
+    "info.github": "Código-fonte no GitHub",
     "info.close": "Fechar",
     "info.closeAria": "Fechar janela de informações",
     "info.camelsTitle": "Bacias e Referências Históricas (CAMELS-BR)",
@@ -159,7 +159,6 @@ const TRANSLATIONS = {
   en: {
     "meta.title": "Brazil Live Flood Map — CAMELS-BR × ANA × DEM/HAND",
     "brand.title": "Brazil Live Flood Map",
-    "brand.sub": "CAMELS-BR Catchments · ANA Live Telemetry · 30m DEM / HAND",
     "brand.homeAria": "Brazil Live Flood Map — All Brazil View",
 
     "kpi.groupAria": "Filter basins by live flood status",
@@ -296,6 +295,7 @@ const TRANSLATIONS = {
     "facts.population": "Basin Population",
 
     "info.title": "About Data & Methodology",
+    "info.github": "Source code on GitHub",
     "info.close": "Close",
     "info.closeAria": "Close information dialog",
     "info.camelsTitle": "Catchments & Historical Baselines (CAMELS-BR)",
