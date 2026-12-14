@@ -24,6 +24,8 @@ const TRANSLATIONS = {
     "topbar.justNow": "agora",
     "topbar.share": "Compartilhar",
     "topbar.copied": "Link copiado!",
+    "topbar.info": "Info",
+    "topbar.infoAria": "Sobre os dados e metodologia",
     "topbar.githubAria": "Abrir repositório do projeto no GitHub",
     "topbar.langAria": "Selecionar idioma",
 
@@ -139,6 +141,19 @@ const TRANSLATIONS = {
     "facts.elev": "Alt. Estação",
     "facts.slope": "Decliv. Média",
     "facts.population": "População da Bacia",
+
+    "info.title": "Sobre os Dados e Metodologia",
+    "info.close": "Fechar",
+    "info.closeAria": "Fechar janela de informações",
+    "info.camelsTitle": "Bacias e Referências Históricas (CAMELS-BR)",
+    "info.camelsDesc": "897 bacias hidrográficas brasileiras com séries históricas de vazão para cálculo da mediana (Q50), vazão alta (Q90), calha cheia (~2 anos) e cheia de 10 anos.",
+    "info.anaTitle": "Telemetria ao Vivo (ANA)",
+    "info.anaDesc": "Leituras de cota, vazão e chuva das últimas 48h coletadas automaticamente a cada 30 minutos via ANA HidroWebService. Todos os horários são exibidos no horário de Brasília (BRT).",
+    "info.handTitle": "Modelo de Inundação (DEM / HAND ~30 m)",
+    "info.handDesc": "Relevo derivado de tiles AWS Terrarium (~30 m) processado com drenagem D8 e algoritmo HAND (Height Above Nearest Drainage) para estimar a mancha de inundação e o perfil do vale (A–A′).",
+    "info.popTitle": "População Estimada em Risco (WorldPop 2025)",
+    "info.popDesc": "Grade populacional restrita de 1 km combinada com a elevação HAND para estimar moradores potencialmente expostos no nível observado ou simulado.",
+    "info.disclaimer": "Aviso: esta é uma estimativa topográfica e hidrológica informativa. Não substitui alertas oficiais da Defesa Civil, CEMADEN, ANA ou Serviço Geológico do Brasil (SGB).",
   },
 
   en: {
@@ -162,6 +177,8 @@ const TRANSLATIONS = {
     "topbar.justNow": "just now",
     "topbar.share": "Share",
     "topbar.copied": "Link copied!",
+    "topbar.info": "Info",
+    "topbar.infoAria": "About data sources and methodology",
     "topbar.githubAria": "Open project repository on GitHub",
     "topbar.langAria": "Select language",
 
@@ -277,6 +294,19 @@ const TRANSLATIONS = {
     "facts.elev": "Gauge Elev.",
     "facts.slope": "Mean Slope",
     "facts.population": "Basin Population",
+
+    "info.title": "About Data & Methodology",
+    "info.close": "Close",
+    "info.closeAria": "Close information dialog",
+    "info.camelsTitle": "Catchments & Historical Baselines (CAMELS-BR)",
+    "info.camelsDesc": "897 Brazilian catchments with historical streamflow records used to compute median flow (Q50), high flow (Q90), bankfull (~2-year), and 10-year flood thresholds.",
+    "info.anaTitle": "Live Telemetry (ANA)",
+    "info.anaDesc": "48-hour river stage, discharge, and rainfall readings fetched automatically every 30 minutes via ANA HidroWebService. All timestamps are shown in Brasília Time (BRT).",
+    "info.handTitle": "Inundation Model (30m DEM / HAND)",
+    "info.handDesc": "Terrain elevation from AWS Terrarium (~30 m) processed with D8 flow routing and HAND (Height Above Nearest Drainage) to map flooded extent and the A–A′ valley cross-section.",
+    "info.popTitle": "Estimated Population at Risk (WorldPop 2025)",
+    "info.popDesc": "1 km constrained population grid combined with the HAND elevation surface to estimate residents potentially exposed at observed or simulated water levels.",
+    "info.disclaimer": "Disclaimer: this is an informational topographic and hydrological estimate. It does not replace official warnings from Defesa Civil, CEMADEN, ANA, or the Geological Survey of Brazil (SGB).",
   },
 };
 

@@ -135,12 +135,6 @@ img {
   transition: color 0.15s ease;
 }
 
-.brand-sub {
-  margin: 0;
-  font-size: 11.5px;
-  color: var(--text-muted);
-}
-
 .kpi-strip {
   display: flex;
   flex-wrap: wrap;
@@ -250,6 +244,7 @@ img {
 }
 
 .topbar .share-btn,
+.topbar .info-btn,
 .topbar .github-link {
   display: inline-flex;
   align-items: center;
@@ -1015,6 +1010,200 @@ img {
 
 .fact-link:hover svg {
   opacity: 1;
+}
+
+/* --- Info Modal (<dialog>) --- */
+html:has(dialog.info-dialog:modal) {
+  overflow: hidden;
+}
+
+.info-dialog {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  inline-size: min(560px, calc(100vi - 24px));
+  max-inline-size: none;
+  max-block-size: calc(100dvb - 32px);
+  overflow: visible;
+  opacity: 0;
+  transform: translateY(8px) scale(0.98);
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease,
+    overlay 0.18s ease allow-discrete,
+    display 0.18s ease allow-discrete;
+}
+
+.info-dialog[open] {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+@starting-style {
+  .info-dialog[open] {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+}
+
+.info-dialog::backdrop {
+  background: rgba(17, 24, 39, 0.45);
+  backdrop-filter: blur(3px);
+  opacity: 0;
+  transition:
+    opacity 0.18s ease,
+    overlay 0.18s ease allow-discrete,
+    display 0.18s ease allow-discrete;
+}
+
+.info-dialog[open]::backdrop {
+  opacity: 1;
+}
+
+@starting-style {
+  .info-dialog[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .info-dialog,
+  .info-dialog::backdrop {
+    transition: none;
+    transform: none;
+  }
+}
+
+.info-dialog-card {
+  display: flex;
+  flex-direction: column;
+  max-block-size: calc(100dvb - 32px);
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  box-shadow: 0 20px 44px rgba(17, 24, 39, 0.22);
+  overflow: hidden;
+}
+
+.info-dialog-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.info-dialog-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-inline-size: 0;
+}
+
+.info-dialog-heading h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+}
+
+.info-dialog-sub {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.dialog-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 30px;
+  block-size: 30px;
+  flex: none;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.dialog-close-btn:hover {
+  background: var(--bg-plot);
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.dialog-close-btn:focus-visible {
+  outline: 2px solid var(--water-blue);
+  outline-offset: 2px;
+}
+
+.info-dialog-body {
+  padding: 16px 18px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.info-list {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.info-item {
+  background: var(--bg-plot);
+  border: 1px solid #eceef2;
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+
+.info-item dt {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin-block-end: 3px;
+}
+
+.info-item dd {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.info-disclaimer {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #92400e;
+  background: var(--attention-soft);
+  border: 1px solid #fde68a;
+  border-radius: 10px;
+  padding: 9px 12px;
+}
+
+.info-dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border-subtle);
+  background: #fafafa;
+}
+
+.info-close-footer-btn {
+  block-size: 32px;
+  padding: 0 16px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  font-weight: 600;
 }
 
 /* --- Custom Leaflet Markers (ANA Gauge + A / A' Draggable Handles) --- */

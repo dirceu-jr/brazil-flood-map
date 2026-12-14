@@ -253,6 +253,26 @@ function bindUI() {
   // Shareable URL copy button
   document.getElementById("btn-share-link").addEventListener("click", copyShareLink);
 
+  // Info modal (<dialog>)
+  const infoDialog = document.getElementById("info-dialog");
+  const infoBtn = document.getElementById("btn-info-modal");
+  const infoCloseBtn = document.getElementById("btn-info-close");
+  const infoOkBtn = document.getElementById("btn-info-ok");
+  if (infoDialog && infoBtn) {
+    infoBtn.addEventListener("click", () => {
+      if (!infoDialog.open) infoDialog.showModal();
+    });
+    const closeInfoDialog = () => {
+      if (infoDialog.open) infoDialog.close();
+    };
+    infoCloseBtn?.addEventListener("click", closeInfoDialog);
+    infoOkBtn?.addEventListener("click", closeInfoDialog);
+    // Backdrop light-dismiss fallback for browsers without closedby="any"
+    infoDialog.addEventListener("click", (e) => {
+      if (e.target === infoDialog) closeInfoDialog();
+    });
+  }
+
   // Search box
   document.getElementById("basin-search").addEventListener("input", (e) => {
     STATE.searchQuery = e.target.value.trim().toLowerCase();

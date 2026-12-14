@@ -31,10 +31,7 @@
         aria-label="Mapa de Áreas Inundadas — Ver todo o Brasil"
       >
         <span class="brand-mark" aria-hidden="true"></span>
-        <div>
-          <h1 data-i18n="brand.title">Mapa de Áreas Inundadas</h1>
-          <p class="brand-sub" data-i18n="brand.sub">Bacias CAMELS-BR · Telemetria ANA ao Vivo · DEM / HAND 30m</p>
-        </div>
+        <h1 data-i18n="brand.title">Mapa de Áreas Inundadas</h1>
       </a>
 
       <div class="kpi-strip" role="group" data-i18n-aria="kpi.groupAria" aria-label="Filtrar bacias por situação de cheia ao vivo">
@@ -62,6 +59,22 @@
       <div class="topbar-actions">
         <time id="snapshot-time" class="snapshot-meta" aria-live="polite" data-i18n="topbar.loadingSnapshot">Carregando dados da ANA…</time>
         <button type="button" id="btn-share-link" class="chip-btn share-btn" data-i18n="topbar.share">Compartilhar</button>
+        <button
+          type="button"
+          id="btn-info-modal"
+          class="chip-btn info-btn"
+          aria-haspopup="dialog"
+          aria-controls="info-dialog"
+          data-i18n-aria="topbar.infoAria"
+          aria-label="Sobre os dados e metodologia"
+        >
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="8" cy="8" r="6.5" />
+            <path d="M8 7.25v3.5" />
+            <circle cx="8" cy="4.85" r="0.65" fill="currentColor" stroke="none" />
+          </svg>
+          <span data-i18n="topbar.info">Info</span>
+        </button>
         <a
           href="https://github.com/dirceu-jr/brazil-flood-map"
           target="_blank"
@@ -272,6 +285,61 @@
       </section>
     </main>
   </div>
+
+  <dialog id="info-dialog" class="info-dialog" aria-labelledby="info-dialog-title" closedby="any">
+    <div class="info-dialog-card">
+      <header class="info-dialog-header">
+        <div class="info-dialog-heading">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <div>
+            <h2 id="info-dialog-title" data-i18n="info.title">Sobre os Dados e Metodologia</h2>
+            <p class="info-dialog-sub" data-i18n="brand.sub">Bacias CAMELS-BR · Telemetria ANA ao Vivo · DEM / HAND 30m</p>
+          </div>
+        </div>
+        <button
+          type="button"
+          id="btn-info-close"
+          class="dialog-close-btn"
+          data-i18n-aria="info.closeAria"
+          aria-label="Fechar janela de informações"
+          autofocus
+        >
+          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </svg>
+        </button>
+      </header>
+
+      <div class="info-dialog-body">
+        <dl class="info-list">
+          <div class="info-item">
+            <dt data-i18n="info.camelsTitle">Bacias e Referências Históricas (CAMELS-BR)</dt>
+            <dd data-i18n="info.camelsDesc">897 bacias hidrográficas brasileiras com séries históricas de vazão para cálculo da mediana (Q50), vazão alta (Q90), calha cheia (~2 anos) e cheia de 10 anos.</dd>
+          </div>
+          <div class="info-item">
+            <dt data-i18n="info.anaTitle">Telemetria ao Vivo (ANA)</dt>
+            <dd data-i18n="info.anaDesc">Leituras de cota, vazão e chuva das últimas 48h coletadas automaticamente a cada 30 minutos via ANA HidroWebService. Todos os horários são exibidos no horário de Brasília (BRT).</dd>
+          </div>
+          <div class="info-item">
+            <dt data-i18n="info.handTitle">Modelo de Inundação (DEM / HAND ~30 m)</dt>
+            <dd data-i18n="info.handDesc">Relevo derivado de tiles AWS Terrarium (~30 m) processado com drenagem D8 e algoritmo HAND (Height Above Nearest Drainage) para estimar a mancha de inundação e o perfil do vale (A–A′).</dd>
+          </div>
+          <div class="info-item">
+            <dt data-i18n="info.popTitle">População Estimada em Risco (WorldPop 2025)</dt>
+            <dd data-i18n="info.popDesc">Grade populacional restrita de 1 km combinada com a elevação HAND para estimar moradores potencialmente expostos no nível observado ou simulado.</dd>
+          </div>
+        </dl>
+
+        <p class="info-disclaimer" data-i18n="info.disclaimer">
+          Aviso: esta é uma estimativa topográfica e hidrológica informativa. Não substitui alertas oficiais da Defesa Civil, CEMADEN, ANA ou Serviço Geológico do Brasil (SGB).
+        </p>
+      </div>
+
+      <footer class="info-dialog-footer">
+        <button type="button" id="btn-info-ok" class="chip-btn info-close-footer-btn" data-i18n="info.close">Fechar</button>
+      </footer>
+    </div>
+  </dialog>
 
   <script
     src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"
