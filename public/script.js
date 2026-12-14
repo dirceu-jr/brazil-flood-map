@@ -7,6 +7,11 @@ const fmtDate = (iso) => window.I18N.fmtDate(iso);
 const VALID_FILTERS = new Set(["flood", "attention", "live", "all"]);
 const AUTO_REFRESH_MS = 5 * 60 * 1000; // 5 minutes
 const STALE_THRESHOLD_MS = 90 * 60 * 1000; // 90 minutes
+const BRAZIL_CENTER = [-14.24, -54.39];
+const BRAZIL_BOUNDS = [
+  [-33.8, -74.0],
+  [5.3, -34.8],
+];
 
 const STATE = {
   overview: null,
@@ -149,7 +154,7 @@ async function handlePopState() {
     }
   } else if (STATE.selectedId) {
     clearSelectedBasinView({ syncUrl: false });
-    map.flyTo([-15.5, -51.5], 4, { duration: 0.7 });
+    map.flyToBounds(BRAZIL_BOUNDS, { padding: [18, 18], duration: 0.7 });
   }
 }
 
@@ -185,11 +190,12 @@ async function copyShareLink() {
 
 function initMap() {
   map = L.map("map", {
-    center: [-15.5, -51.5],
+    center: BRAZIL_CENTER,
     zoom: 4,
     preferCanvas: true,
     zoomControl: true,
   });
+  map.fitBounds(BRAZIL_BOUNDS, { padding: [18, 18] });
 
   map.attributionControl.setPrefix(
     '<a href="https://leafletjs.com" title="A JavaScript library for interactive maps">Leaflet</a>'
@@ -253,7 +259,7 @@ function bindUI() {
   // All Brazil overview button + topbar brand home link
   const goToBrazilOverview = () => {
     clearSelectedBasinView({ syncUrl: true });
-    map.flyTo([-15.5, -51.5], 4, { duration: 0.9 });
+    map.flyToBounds(BRAZIL_BOUNDS, { padding: [18, 18], duration: 0.9 });
   };
   document.getElementById("btn-overview").addEventListener("click", goToBrazilOverview);
   document.getElementById("brand-home-link").addEventListener("click", (e) => {
