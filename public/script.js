@@ -1453,10 +1453,15 @@ function renderHydrographAndBaselines(detail) {
     const vSpan = Math.max(0.5, maxV - minV);
     const maxRain = Math.max(5, ...rains);
 
+    const maxLbl = fmtNum(maxV, 0);
+    const minLbl = fmtNum(minV, 0);
+    const yLabelChars = Math.max(maxLbl.length, minLbl.length);
+
     const W = 560;
     const H = 145;
-    const pL = 50;
-    const pR = 16;
+    const yGap = 8;
+    const pL = Math.ceil(14 + yLabelChars * 6 + yGap);
+    const pR = 18;
     const pT = 18;
     const pB = 24;
     const pw = W - pL - pR;
@@ -1496,7 +1501,7 @@ function renderHydrographAndBaselines(detail) {
           ).toFixed(1)}" stroke="#d93b30" stroke-width="1.3" stroke-dasharray="5 4" />
            <text x="${W - pR - 2}" y="${(sy(stats.q_bankfull) - 4).toFixed(
              1
-           )}" text-anchor="end" fill="#d93b30" font-size="10" font-weight="600">${escapeHtml(
+           )}" text-anchor="end" fill="#d93b30" font-size="10" font-weight="600" paint-order="stroke" stroke="#f3f4f6" stroke-width="3" stroke-linejoin="round">${escapeHtml(
              t("hydro.bankfullQ", { q: fmtNum(stats.q_bankfull, 1) })
            )}</text>`
         : "";
@@ -1516,14 +1521,8 @@ function renderHydrographAndBaselines(detail) {
       <circle cx="${pts[pts.length - 1][0].toFixed(1)}" cy="${pts[pts.length - 1][1].toFixed(
       1
     )}" r="4" fill="#d93b30" stroke="#ffffff" stroke-width="1.5" />
-      <text x="${pL - 6}" y="${pT + 4}" text-anchor="end" fill="#6b7280" font-size="10" font-family="JetBrains Mono, monospace">${fmtNum(
-        maxV,
-        0
-      )}</text>
-      <text x="${pL - 6}" y="${pT + ph + 3}" text-anchor="end" fill="#6b7280" font-size="10" font-family="JetBrains Mono, monospace">${fmtNum(
-        minV,
-        0
-      )}</text>
+      <text x="${pL - yGap}" y="${pT + 4}" text-anchor="end" fill="#6b7280" font-size="10" font-family="JetBrains Mono, monospace">${maxLbl}</text>
+      <text x="${pL - yGap}" y="${pT + ph + 3}" text-anchor="end" fill="#6b7280" font-size="10" font-family="JetBrains Mono, monospace">${minLbl}</text>
       <text x="${pL}" y="${pT - 5}" fill="#4b5563" font-size="10.5" font-weight="600">${escapeHtml(
         useQ ? t("hydro.yDischarge") : t("hydro.yStage")
       )}</text>
