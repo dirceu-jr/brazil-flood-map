@@ -802,16 +802,15 @@ function renderEmptyInspectorState() {
   document.getElementById("baseline-meter").innerHTML = "";
   document.getElementById("station-facts").innerHTML = "";
 
-  document.getElementById("cross-section-svg").innerHTML = `
-    <text x="320" y="138" text-anchor="middle" fill="#6b7280" font-size="13" font-family="Inter, sans-serif">
-      ${escapeHtml(t("cs.emptyPrompt"))}
-    </text>
-  `;
-  document.getElementById("hydrograph-svg").innerHTML = `
-    <text x="280" y="76" text-anchor="middle" fill="#6b7280" font-size="12" font-family="Inter, sans-serif">
-      ${escapeHtml(t("hydro.emptyPrompt"))}
-    </text>
-  `;
+  document.getElementById("cross-section-svg").innerHTML = "";
+  const csEmpty = document.getElementById("cross-section-empty");
+  csEmpty.textContent = t("cs.emptyPrompt");
+  csEmpty.hidden = false;
+
+  document.getElementById("hydrograph-svg").innerHTML = "";
+  const hyEmpty = document.getElementById("hydrograph-empty");
+  hyEmpty.textContent = t("hydro.emptyPrompt");
+  hyEmpty.hidden = false;
 }
 
 function clearSelectedBasinView({ syncUrl = false } = {}) {
@@ -1209,6 +1208,7 @@ function getActiveTransectProfile() {
 // --- Valley Cross-Section SVG (Directly modeled after example-of-user-interface.png) ---
 function renderCrossSection() {
   if (!STATE.detail) return;
+  document.getElementById("cross-section-empty").hidden = true;
   const svg = document.getElementById("cross-section-svg");
   const tr = getActiveTransectProfile();
   const bankfull = STATE.detail.meta.bankfull_depth_m || 2.5;
@@ -1406,9 +1406,11 @@ function renderHydrographAndBaselines(detail) {
   updateHydrographSubtitle(live);
 
   const svg = document.getElementById("hydrograph-svg");
+  const hyEmpty = document.getElementById("hydrograph-empty");
   const series = (live?.series || []).filter((p) => p.vazao_m3s != null || p.cota_m != null);
 
   if (series.length >= 2) {
+    hyEmpty.hidden = true;
     const useQ = series.some((p) => p.vazao_m3s != null);
     const vals = series.map((p) => (useQ ? p.vazao_m3s : p.cota_m)).filter((v) => v != null);
     const rains = series.map((p) => p.chuva_mm || 0);
@@ -1493,11 +1495,9 @@ function renderHydrographAndBaselines(detail) {
       <text x="${W - pR}" y="${H - 6}" text-anchor="end" fill="#6b7280" font-size="10" font-family="JetBrains Mono, monospace">${lastLbl}</text>
     `;
   } else {
-    svg.innerHTML = `
-      <text x="280" y="76" text-anchor="middle" fill="#6b7280" font-size="12" font-family="Inter, sans-serif">
-        ${escapeHtml(t("hydro.noLiveSeries", { id: meta.gauge_id }))}
-      </text>
-    `;
+    svg.innerHTML = "";
+    hyEmpty.textContent = t("hydro.noLiveSeries", { id: meta.gauge_id });
+    hyEmpty.hidden = false;
   }
 
   document.getElementById("baseline-years").textContent = stats.year_min
