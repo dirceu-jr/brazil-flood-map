@@ -1298,17 +1298,35 @@ function renderCrossSection() {
     `;
   }
 
-  const xLabels = [
-    { d: minX, txt: fmtNum(minX, 1) },
-    { d: minX / 2, txt: fmtNum(minX / 2, 1) },
+  // Collision-aware X-axis ticks: always keep 0 km, then add endpoints & midpoints only if >= 58px apart
+  const candidateXTicks = [
     { d: 0, txt: "0 km" },
-    { d: maxX / 2, txt: `+${fmtNum(maxX / 2, 1)}` },
+    { d: minX, txt: fmtNum(minX, 1) },
     { d: maxX, txt: `+${fmtNum(maxX, 1)}` },
+    { d: minX / 2, txt: fmtNum(minX / 2, 1) },
+    { d: maxX / 2, txt: `+${fmtNum(maxX / 2, 1)}` },
   ];
-  const xTicksHtml = xLabels
+  const placedXTicks = [];
+  for (const cand of candidateXTicks) {
+    if (cand.d < minX - 1e-6 || cand.d > maxX + 1e-6) continue;
+    const cx = sx(cand.d);
+    if (placedXTicks.some((p) => Math.abs(p.x - cx) < 58)) continue;
+    let anchor = "middle";
+    let drawX = cx;
+    if (cx - padL < 24) {
+      anchor = "start";
+      drawX = Math.max(padL, cx - 4);
+    } else if (W - padR - cx < 24) {
+      anchor = "end";
+      drawX = Math.min(W - padR, cx + 4);
+    }
+    placedXTicks.push({ x: cx, drawX, anchor, txt: cand.txt });
+  }
+  placedXTicks.sort((a, b) => a.x - b.x);
+  const xTicksHtml = placedXTicks
     .map(
       (tk) =>
-        `<text x="${sx(tk.d).toFixed(1)}" y="${H - 10}" text-anchor="middle" fill="#6b7280" font-size="11.5" font-family="JetBrains Mono, monospace">${tk.txt}</text>`
+        `<text x="${tk.drawX.toFixed(1)}" y="${H - 10}" text-anchor="${tk.anchor}" fill="#6b7280" font-size="11.5" font-family="JetBrains Mono, monospace">${tk.txt}</text>`
     )
     .join("");
 
@@ -1319,14 +1337,30 @@ function renderCrossSection() {
     ? t("cs.cotaCallout", { cota: fmtNum(liveCota, 2), wl: fmtNum(wl, 1) })
     : t("cs.handCallout", { wl: fmtNum(wl, 2) });
 
-  const calloutX = Math.max(padL + 82, Math.min(W - padR - 82, xZero));
-  const calloutY = Math.max(padT + 14, yWater - 12);
-
   const svgTitle = escapeHtml(t("cs.svgTitle"));
   const svgDesc = escapeHtml(
     t("cs.svgDesc", { km: fmtNum(tr.length_km, 1), bf: fmtNum(bankfull, 1), wl: fmtNum(wl, 2) })
   );
-  const bfText = escapeHtml(t("cs.bankfullLine", { m: fmtNum(bankfull, 1) }));
+  const bfRawText = t("cs.bankfullLine", { m: fmtNum(bankfull, 1) });
+  const bfText = escapeHtml(bfRawText);
+
+  // Dynamically size callout clamping so long labels never cross the left/right plot margins
+  const halfCalloutW = Math.ceil((stageCallout.length * 7.6) / 2) + 8;
+  const calloutX = Math.max(padL + halfCalloutW, Math.min(W - padR - halfCalloutW, xZero));
+  let calloutY = Math.max(padT + 16, yWater - 12);
+
+  // Place Bankfull label on the opposite side of the thalweg when possible to prevent overlap
+  const bfOnLeft = xZero > padL + plotW * 0.58;
+  const bfLabelX = bfOnLeft ? padL + 6 : W - padR - 4;
+  const bfAnchor = bfOnLeft ? "start" : "end";
+  const bfLabelY = Math.max(padT + 14, yBankfull - 6);
+  const bfEstWidth = bfRawText.length * 6.6 + 10;
+  const bfMinX = bfOnLeft ? bfLabelX : bfLabelX - bfEstWidth;
+  const bfMaxX = bfOnLeft ? bfLabelX + bfEstWidth : bfLabelX;
+  const horizOverlap = calloutX + halfCalloutW > bfMinX && calloutX - halfCalloutW < bfMaxX;
+  if (horizOverlap && Math.abs(calloutY - bfLabelY) < 18) {
+    calloutY = Math.max(padT + 16, bfLabelY - 18);
+  }
 
   svg.innerHTML = `
     <title id="cross-section-svg-title">${svgTitle}</title>
@@ -1353,9 +1387,9 @@ function renderCrossSection() {
     <line x1="${padL}" y1="${yBankfull.toFixed(1)}" x2="${W - padR}" y2="${yBankfull.toFixed(
     1
   )}" stroke="#d93b30" stroke-width="1.6" stroke-dasharray="6 5" />
-    <text x="${W - padR - 4}" y="${Math.max(padT + 12, yBankfull - 6).toFixed(
+    <text x="${bfLabelX.toFixed(1)}" y="${bfLabelY.toFixed(
     1
-  )}" text-anchor="end" fill="#d93b30" font-size="11.5" font-weight="600" font-family="Inter, sans-serif">${bfText}</text>
+  )}" text-anchor="${bfAnchor}" fill="#d93b30" font-size="11.5" font-weight="600" font-family="Inter, sans-serif" paint-order="stroke" stroke="#f3f4f6" stroke-width="3.5" stroke-linejoin="round">${bfText}</text>
 
     ${
       wl > 0.05
@@ -1366,15 +1400,15 @@ function renderCrossSection() {
       <circle cx="${xZero.toFixed(1)}" cy="${yWater.toFixed(1)}" r="5" fill="#3b78f6" stroke="#ffffff" stroke-width="1.6" />
       <text x="${calloutX.toFixed(1)}" y="${calloutY.toFixed(
             1
-          )}" text-anchor="middle" fill="#111827" font-size="12.5" font-weight="700" font-family="JetBrains Mono, monospace">${escapeHtml(
+          )}" text-anchor="middle" fill="#111827" font-size="12.5" font-weight="700" font-family="JetBrains Mono, monospace" paint-order="stroke" stroke="rgba(255,255,255,0.92)" stroke-width="4" stroke-linejoin="round">${escapeHtml(
             stageCallout
           )}</text>
     `
         : ""
     }
 
-    <text x="${padL + 4}" y="${padT + 10}" fill="#4b5563" font-size="11" font-weight="700">A</text>
-    <text x="${W - padR - 4}" y="${padT + 10}" text-anchor="end" fill="#4b5563" font-size="11" font-weight="700">A&prime;</text>
+    <text x="${padL + 2}" y="${padT - 7}" fill="#4b5563" font-size="11" font-weight="700">A</text>
+    <text x="${W - padR - 2}" y="${padT - 7}" text-anchor="end" fill="#4b5563" font-size="11" font-weight="700">A&prime;</text>
 
     ${xTicksHtml}
   `;
