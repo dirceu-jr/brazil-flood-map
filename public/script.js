@@ -1501,8 +1501,10 @@ function renderHydrographAndBaselines(detail) {
            )}</text>`
         : "";
 
-    const firstLbl = fmtAxisTick(series[0].ts);
-    const lastLbl = `${fmtAxisTick(series[series.length - 1].ts)} BRT`;
+    const firstTick = fmtAxisTick(series[0].ts);
+    const lastTick = fmtAxisTick(series[series.length - 1].ts);
+    const firstLbl = firstTick ? `${firstTick} BRT` : "";
+    const lastLbl = lastTick ? `${lastTick} BRT` : "";
 
     svg.innerHTML = `
       <line x1="${pL}" y1="${pT}" x2="${W - pR}" y2="${pT}" stroke="#e5e7eb" />
