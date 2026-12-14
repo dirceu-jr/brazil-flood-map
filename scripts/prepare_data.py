@@ -115,6 +115,21 @@ def format_gauge_name(raw: str) -> str:
     return raw.replace("_", " ").strip().title()
 
 
+def round_geojson_geometry(geom_dict: dict[str, Any], decimals: int = 4) -> dict[str, Any]:
+    """Round GeoJSON coordinate arrays to `decimals` decimal places to minimize payload size."""
+    def _round_coords(obj: Any) -> Any:
+        if isinstance(obj, list):
+            if obj and isinstance(obj[0], (int, float)):
+                return [round(float(x), decimals) for x in obj]
+            return [_round_coords(item) for item in obj]
+        return obj
+
+    return {
+        "type": geom_dict["type"],
+        "coordinates": _round_coords(geom_dict["coordinates"]),
+    }
+
+
 def load_worldpop_raster(
     tif_path: Path,
 ) -> tuple[np.ndarray, float, float, float, float] | None:
@@ -327,41 +342,46 @@ def main() -> None:
         crisp = geom.simplify(0.0008, preserve_topology=True)
         if crisp.is_empty:
             crisp = geom
-        crisp_geojson = json.loads(gpd.GeoSeries([crisp]).to_json())["features"][0]["geometry"]
+        crisp_geojson = round_geojson_geometry(
+            json.loads(gpd.GeoSeries([crisp]).to_json())["features"][0]["geometry"],
+            decimals=5,
+        )
         (BOUNDARIES_DIR / f"{gid}.json").write_text(
             json.dumps(crisp_geojson, ensure_ascii=False, separators=(",", ":")),
             encoding="utf-8",
         )
 
-        # Adaptive simplification: keep small basins detailed, simplify huge Amazon basins
-        tol = 0.004 if area_km2 < 1000 else (0.008 if area_km2 < 15000 else 0.02)
+        # Adaptive overview simplification (rounded to 4 decimals ~11 m for compact wire size)
+        tol = 0.006 if area_km2 < 1000 else (0.012 if area_km2 < 15000 else 0.025)
         simp = geom.simplify(tol, preserve_topology=True)
         if simp.is_empty:
             simp = geom
+        simp_geojson = round_geojson_geometry(
+            json.loads(gpd.GeoSeries([simp]).to_json())["features"][0]["geometry"],
+            decimals=4,
+        )
 
         features.append(
             {
                 "type": "Feature",
                 "id": gid,
-                "properties": {
-                    "gauge_id": gid,
-                    "gauge_name": meta["gauge_name"],
-                    "gauge_region": meta["gauge_region"],
-                    "area_km2": area_km2,
-                    "gauge_lat": meta["gauge_lat"],
-                    "gauge_lon": meta["gauge_lon"],
-                },
-                "geometry": json.loads(gpd.GeoSeries([simp]).to_json())["features"][0]["geometry"],
+                "properties": {"gauge_id": gid},
+                "geometry": simp_geojson,
             }
         )
 
     meta_out = DATA_DIR / "catchments_metadata.json"
     with open(meta_out, "w", encoding="utf-8") as f:
-        json.dump(metadata, f, ensure_ascii=False)
+        json.dump(metadata, f, ensure_ascii=False, separators=(",", ":"))
 
     geo_out = DATA_DIR / "catchments_simplified.geojson"
     with open(geo_out, "w", encoding="utf-8") as f:
-        json.dump({"type": "FeatureCollection", "features": features}, f, ensure_ascii=False)
+        json.dump(
+            {"type": "FeatureCollection", "features": features},
+            f,
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
 
     print(f"Wrote {meta_out} ({meta_out.stat().st_size / 1024:.1f} KB)")
     print(f"Wrote {geo_out} ({geo_out.stat().st_size / 1024:.1f} KB)")
