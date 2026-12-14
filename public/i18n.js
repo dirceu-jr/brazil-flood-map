@@ -132,6 +132,7 @@ const TRANSLATIONS = {
     "hydro.q10": "Cheia 10 anos",
 
     "facts.code": "Código ANA",
+    "facts.codeLinkTitle": "Abrir estação {id} no portal HidroWeb da ANA (nova aba)",
     "facts.river": "Rio",
     "facts.location": "Localização",
     "facts.operator": "Operadora",
@@ -269,6 +270,7 @@ const TRANSLATIONS = {
     "hydro.q10": "10-yr Flood",
 
     "facts.code": "ANA Code",
+    "facts.codeLinkTitle": "Open station {id} on ANA HidroWeb portal (opens in new tab)",
     "facts.river": "River",
     "facts.location": "Location",
     "facts.operator": "Operator",

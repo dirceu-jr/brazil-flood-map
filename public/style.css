@@ -985,6 +985,38 @@ img {
   text-align: end;
 }
 
+.fact-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-mono);
+  color: var(--water-blue-deep);
+  text-decoration: underline;
+  text-decoration-color: rgba(29, 78, 216, 0.35);
+  text-underline-offset: 2px;
+  border-radius: 4px;
+  transition: color 0.15s ease, text-decoration-color 0.15s ease;
+}
+
+.fact-link:hover {
+  color: var(--water-blue);
+  text-decoration-color: currentColor;
+}
+
+.fact-link:focus-visible {
+  outline: 2px solid var(--water-blue);
+  outline-offset: 2px;
+}
+
+.fact-link svg {
+  flex-shrink: 0;
+  opacity: 0.75;
+}
+
+.fact-link:hover svg {
+  opacity: 1;
+}
+
 /* --- Custom Leaflet Markers (ANA Gauge + A / A' Draggable Handles) --- */
 .ana-gauge-pin {
   inline-size: 18px;

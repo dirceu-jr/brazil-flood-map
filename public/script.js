@@ -1557,8 +1557,18 @@ function renderHydrographAndBaselines(detail) {
     })
     .join("");
 
+  const anaStationUrl = `https://www.snirh.gov.br/hidroweb/serieshistoricas?codigoEstacao=${encodeURIComponent(
+    meta.gauge_id
+  )}`;
   const facts = [
-    [t("facts.code"), meta.gauge_id],
+    [
+      t("facts.code"),
+      {
+        label: meta.gauge_id,
+        href: anaStationUrl,
+        title: t("facts.codeLinkTitle", { id: meta.gauge_id }),
+      },
+    ],
     [t("facts.river"), info.rio_nome || "—"],
     [t("facts.location"), info.municipio_nome ? `${info.municipio_nome} / ${info.uf}` : meta.gauge_region],
     [t("facts.operator"), info.operadora || "ANA"],
@@ -1567,7 +1577,17 @@ function renderHydrographAndBaselines(detail) {
     [t("facts.population"), meta.pop_total != null ? fmtPopCount(meta.pop_total) : "—"],
   ];
   document.getElementById("station-facts").innerHTML = facts
-    .map(([k, v]) => `<div><dt>${escapeHtml(k)}</dt><dd>${escapeHtml(String(v))}</dd></div>`)
+    .map(([k, v]) => {
+      const valHtml =
+        v && typeof v === "object" && v.href
+          ? `<a class="fact-link" href="${escapeHtml(v.href)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(
+              v.title
+            )}" aria-label="${escapeHtml(v.title)}"><span>${escapeHtml(
+              v.label
+            )}</span><svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true" focusable="false"><path d="M6.25 3.25H3.75A1.5 1.5 0 0 0 2.25 4.75v7.5a1.5 1.5 0 0 0 1.5 1.5h7.5a1.5 1.5 0 0 0 1.5-1.5v-2.5M9.5 2.25h4.25v4.25M8 8l5.75-5.75" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>`
+          : escapeHtml(String(v));
+      return `<div><dt>${escapeHtml(k)}</dt><dd>${valHtml}</dd></div>`;
+    })
     .join("");
 }
 
