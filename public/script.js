@@ -248,10 +248,16 @@ function bindUI() {
     renderBasinList();
   });
 
-  // All Brazil overview button
-  document.getElementById("btn-overview").addEventListener("click", () => {
+  // All Brazil overview button + topbar brand home link
+  const goToBrazilOverview = () => {
     clearSelectedBasinView({ syncUrl: true });
     map.flyTo([-15.5, -51.5], 4, { duration: 0.9 });
+  };
+  document.getElementById("btn-overview").addEventListener("click", goToBrazilOverview);
+  document.getElementById("brand-home-link").addEventListener("click", (e) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    goToBrazilOverview();
   });
 
   // Basemap switcher

@@ -23,13 +23,19 @@
 <body>
   <div class="app-shell">
     <header class="topbar">
-      <div class="brand">
+      <a
+        href="/"
+        id="brand-home-link"
+        class="brand"
+        data-i18n-aria="brand.homeAria"
+        aria-label="Mapa de Áreas Inundadas — Ver todo o Brasil"
+      >
         <span class="brand-mark" aria-hidden="true"></span>
         <div>
           <h1 data-i18n="brand.title">Mapa de Áreas Inundadas</h1>
           <p class="brand-sub" data-i18n="brand.sub">Bacias CAMELS-BR · Telemetria ANA ao Vivo · DEM / HAND 30m</p>
         </div>
-      </div>
+      </a>
 
       <div class="kpi-strip" role="group" data-i18n-aria="kpi.groupAria" aria-label="Filtrar bacias por situação de cheia ao vivo">
         <button type="button" class="kpi-pill kpi-flood" data-filter="flood" aria-pressed="false">
