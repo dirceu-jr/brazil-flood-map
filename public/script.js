@@ -2,7 +2,10 @@
 
 const t = (key, vars) => window.I18N.t(key, vars);
 const fmtNum = (val, dec = 1) => window.I18N.fmtNum(val, dec);
-const fmtDate = (iso) => window.I18N.fmtDate(iso);
+const fmtDate = (iso, opts) => window.I18N.fmtDate(iso, opts);
+const fmtAxisTick = (iso) => window.I18N.fmtAxisTick(iso);
+const fmtFullDateTime = (iso) => window.I18N.fmtFullDateTime(iso);
+const fmtRelative = (iso) => window.I18N.fmtRelative(iso);
 
 const VALID_FILTERS = new Set(["flood", "attention", "live", "all"]);
 const AUTO_REFRESH_MS = 5 * 60 * 1000; // 5 minutes
@@ -370,37 +373,51 @@ async function loadInitialData() {
   }
 }
 
-function formatAgeShort(ageMs) {
-  const totalMin = Math.max(1, Math.floor(ageMs / 60000));
-  if (totalMin < 60) return `${totalMin}m`;
-  const hrs = Math.floor(totalMin / 60);
-  const mins = totalMin % 60;
-  if (hrs < 24) return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
-  const days = Math.floor(hrs / 24);
-  const remH = hrs % 24;
-  return remH > 0 ? `${days}d ${remH}h` : `${days}d`;
-}
-
 function updateSnapshotFreshness() {
   const el = document.getElementById("snapshot-time");
   const iso = STATE.overview?.fetched_at_utc;
   if (!iso) return;
 
-  const fetchedMs = Date.parse(iso);
-  const ageMs = Number.isFinite(fetchedMs) ? Math.max(0, Date.now() - fetchedMs) : 0;
-  const isStale = Number.isFinite(fetchedMs) && ageMs >= STALE_THRESHOLD_MS;
+  const dt = window.I18N.parseTimestamp(iso);
+  if (!dt) return;
 
+  const ageMs = Math.max(0, Date.now() - dt.getTime());
+  const isStale = ageMs >= STALE_THRESHOLD_MS;
+  const rel = fmtRelative(dt);
+  const full = fmtFullDateTime(dt);
+
+  el.dateTime = dt.toISOString();
   el.classList.toggle("is-stale", isStale);
   if (isStale) {
     el.textContent = t("topbar.snapshotStale", {
-      date: fmtDate(iso),
-      age: formatAgeShort(ageMs),
+      date: fmtDate(dt),
+      rel,
     });
-    el.title = t("topbar.staleTitle");
+    el.title = t("topbar.staleTitle", { full, rel });
   } else {
-    el.textContent = t("topbar.snapshotMeta", { date: fmtDate(iso) });
-    el.title = t("topbar.freshTitle");
+    el.textContent = t("topbar.snapshotMeta", { date: fmtDate(dt) });
+    el.title = t("topbar.freshTitle", { full, rel });
   }
+}
+
+function updateHydrographSubtitle(live) {
+  const el = document.getElementById("hydrograph-subtitle");
+  if (!live || !live.timestamp) {
+    el.textContent = t("hydro.subtitleOffline");
+    el.removeAttribute("title");
+    return;
+  }
+  const iso = window.I18N.toIso(live.timestamp);
+  const formatted = fmtDate(live.timestamp);
+  const rel = fmtRelative(live.timestamp);
+  const full = fmtFullDateTime(live.timestamp);
+  el.innerHTML = escapeHtml(
+    t("hydro.subtitleLive", { ts: "__TS__", rel, n: live.n_readings_48h })
+  ).replace(
+    "__TS__",
+    `<time datetime="${escapeHtml(iso)}" title="${escapeHtml(full)}">${escapeHtml(formatted)}</time>`
+  );
+  el.title = full;
 }
 
 async function refreshOverviewBackground() {
@@ -461,6 +478,7 @@ async function refreshOverviewBackground() {
 function startAutoRefreshLoop() {
   window.setInterval(() => {
     updateSnapshotFreshness();
+    if (STATE.detail?.live) updateHydrographSubtitle(STATE.detail.live);
     if (!document.hidden && Date.now() - STATE.lastOverviewFetchMs >= AUTO_REFRESH_MS) {
       refreshOverviewBackground();
     }
@@ -469,6 +487,7 @@ function startAutoRefreshLoop() {
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) {
       updateSnapshotFreshness();
+      if (STATE.detail?.live) updateHydrographSubtitle(STATE.detail.live);
       if (Date.now() - STATE.lastOverviewFetchMs >= AUTO_REFRESH_MS) {
         refreshOverviewBackground();
       }
@@ -1384,9 +1403,7 @@ function renderHydrographAndBaselines(detail) {
     ? `${severityLabel(sev)} · ${window.I18N.tReturnPeriod(live.return_period_label)}`
     : t("severity.offline");
 
-  document.getElementById("hydrograph-subtitle").textContent = live
-    ? t("hydro.subtitleLive", { ts: live.timestamp, n: live.n_readings_48h })
-    : t("hydro.subtitleOffline");
+  updateHydrographSubtitle(live);
 
   const svg = document.getElementById("hydrograph-svg");
   const series = (live?.series || []).filter((p) => p.vazao_m3s != null || p.cota_m != null);
@@ -1448,8 +1465,8 @@ function renderHydrographAndBaselines(detail) {
            )}</text>`
         : "";
 
-    const firstLbl = series[0].ts.slice(5, 16);
-    const lastLbl = series[series.length - 1].ts.slice(5, 16);
+    const firstLbl = fmtAxisTick(series[0].ts);
+    const lastLbl = `${fmtAxisTick(series[series.length - 1].ts)} BRT`;
 
     svg.innerHTML = `
       <line x1="${pL}" y1="${pT}" x2="${W - pR}" y2="${pT}" stroke="#e5e7eb" />

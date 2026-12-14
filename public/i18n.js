@@ -17,10 +17,11 @@ const TRANSLATIONS = {
 
     "topbar.loadingSnapshot": "Carregando dados da ANA…",
     "topbar.errorSnapshot": "Erro ao carregar dados",
-    "topbar.snapshotMeta": "ANA ao Vivo · {date}",
-    "topbar.snapshotStale": "ANA · {date} · Desatualizado ({age})",
-    "topbar.staleTitle": "Última coleta da ANA há mais de 90 min (possível instabilidade na API ANA).",
-    "topbar.freshTitle": "Atualização automática a cada 5 min (coleta Cron a cada 30 min).",
+    "topbar.snapshotMeta": "ANA · {date}",
+    "topbar.snapshotStale": "ANA · {date} · Desatualizado ({rel})",
+    "topbar.staleTitle": "Última coleta da ANA: {full} ({rel}) — acima de 90 min (possível instabilidade na API ANA).",
+    "topbar.freshTitle": "Última coleta da ANA: {full} ({rel}). Atualização automática a cada 5 min.",
+    "topbar.justNow": "agora",
     "topbar.share": "Compartilhar",
     "topbar.copied": "Link copiado!",
     "topbar.githubAria": "Abrir repositório do projeto no GitHub",
@@ -117,7 +118,7 @@ const TRANSLATIONS = {
     "hydro.title": "Telemetria ANA (48h) e Referências CAMELS-BR",
     "hydro.subtitleDefault": "Cota, vazão e períodos de retorno históricos",
     "hydro.emptyPrompt": "Selecione uma bacia para ver a série telemétrica ANA (48h) e os limiares históricos",
-    "hydro.subtitleLive": "Última leitura ANA: {ts} ({n} amostras telemétricas em 48h)",
+    "hydro.subtitleLive": "Última leitura ANA: {ts} ({rel}) · {n} amostras em 48h",
     "hydro.subtitleOffline": "Estação sem transmissão telemétrica ativa; exibindo estatísticas históricas CAMELS-BR",
     "hydro.noLiveSeries": "Sem leituras telemétricas nas últimas 48h para a estação {id}. Use o controle acima para simular a cheia.",
     "hydro.yDischarge": "Vazão (m³/s) + Barras de chuva",
@@ -153,10 +154,11 @@ const TRANSLATIONS = {
 
     "topbar.loadingSnapshot": "Loading ANA snapshot…",
     "topbar.errorSnapshot": "Error loading data",
-    "topbar.snapshotMeta": "ANA Live · {date}",
-    "topbar.snapshotStale": "ANA · {date} · Stale ({age})",
-    "topbar.staleTitle": "Latest ANA telemetry snapshot is over 90 min old (ANA API may be experiencing downtime).",
-    "topbar.freshTitle": "Auto-refreshes every 5 min (Cron polls ANA every 30 min).",
+    "topbar.snapshotMeta": "ANA · {date}",
+    "topbar.snapshotStale": "ANA · {date} · Stale ({rel})",
+    "topbar.staleTitle": "Latest ANA Cron fetch: {full} ({rel}) — over 90 min old (ANA API may be experiencing downtime).",
+    "topbar.freshTitle": "Latest ANA Cron fetch: {full} ({rel}). Auto-refreshes every 5 min.",
+    "topbar.justNow": "just now",
     "topbar.share": "Share",
     "topbar.copied": "Link copied!",
     "topbar.githubAria": "Open project repository on GitHub",
@@ -253,7 +255,7 @@ const TRANSLATIONS = {
     "hydro.title": "Live ANA 48h Telemetry & CAMELS-BR Baselines",
     "hydro.subtitleDefault": "Observed stage, discharge, and historical return periods",
     "hydro.emptyPrompt": "Select a basin to view 48h ANA telemetry and CAMELS-BR historical thresholds",
-    "hydro.subtitleLive": "Latest ANA reading: {ts} ({n} telemetric samples in 48h)",
+    "hydro.subtitleLive": "Latest ANA reading: {ts} ({rel}) · {n} samples in 48h",
     "hydro.subtitleOffline": "Station has no active ANA telemetric feed; showing CAMELS-BR historical statistics",
     "hydro.noLiveSeries": "No live 48h telemetric readings for station {id}. Use the slider above to simulate flood depth.",
     "hydro.yDischarge": "Discharge (m³/s) + Rain bars",
@@ -335,15 +337,81 @@ const I18N = {
     }).format(Number(val));
   },
 
-  fmtDate(iso) {
-    if (!iso) return "—";
-    const dt = new Date(iso);
-    return new Intl.DateTimeFormat(this.lang, {
+  parseTimestamp(raw) {
+    if (!raw) return null;
+    if (raw instanceof Date) return Number.isNaN(raw.getTime()) ? null : raw;
+    let s = String(raw).trim();
+    if (!s) return null;
+    // Normalize legacy naive ANA BRT strings ("YYYY-MM-DD HH:MM" or "YYYY-MM-DD HH:MM:SS") as UTC-3
+    if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?$/.test(s)) {
+      s = s.replace(" ", "T");
+      if (s.length === 16) s += ":00";
+      s += "-03:00";
+    }
+    const dt = new Date(s);
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  },
+
+  toIso(raw) {
+    const dt = this.parseTimestamp(raw);
+    return dt ? dt.toISOString() : "";
+  },
+
+  _brtParts(dt) {
+    const parts = new Intl.DateTimeFormat(this.lang, {
+      timeZone: "America/Sao_Paulo",
+      day: "2-digit",
       month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(dt);
+    const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+    const month = (map.month || "").replace(/\.$/, "");
+    return { day: map.day || "", month, hour: map.hour || "00", minute: map.minute || "00" };
+  },
+
+  fmtDate(raw, { includeTz = true } = {}) {
+    const dt = this.parseTimestamp(raw);
+    if (!dt) return "—";
+    const { day, month, hour, minute } = this._brtParts(dt);
+    const datePart = this.lang === "pt-BR" ? `${day} ${month}` : `${month} ${day}`;
+    return `${datePart}, ${hour}:${minute}${includeTz ? " BRT" : ""}`;
+  },
+
+  fmtAxisTick(raw) {
+    const dt = this.parseTimestamp(raw);
+    if (!dt) return "";
+    const { day, month, hour, minute } = this._brtParts(dt);
+    const datePart = this.lang === "pt-BR" ? `${day} ${month}` : `${month} ${day}`;
+    return `${datePart} ${hour}:${minute}`;
+  },
+
+  fmtFullDateTime(raw) {
+    const dt = this.parseTimestamp(raw);
+    if (!dt) return "—";
+    const formatted = new Intl.DateTimeFormat(this.lang, {
+      timeZone: "America/Sao_Paulo",
+      year: "numeric",
+      month: "long",
       day: "numeric",
       hour: "2-digit",
       minute: "2-digit",
+      hourCycle: "h23",
     }).format(dt);
+    return `${formatted} BRT`;
+  },
+
+  fmtRelative(raw) {
+    const dt = this.parseTimestamp(raw);
+    if (!dt) return "";
+    const diffSec = Math.round((dt.getTime() - Date.now()) / 1000);
+    if (Math.abs(diffSec) < 60) return this.t("topbar.justNow");
+    const rtf = new Intl.RelativeTimeFormat(this.lang, { numeric: "auto", style: "short" });
+    const absSec = Math.abs(diffSec);
+    if (absSec < 3600) return rtf.format(Math.round(diffSec / 60), "minute");
+    if (absSec < 86400) return rtf.format(Math.round(diffSec / 3600), "hour");
+    return rtf.format(Math.round(diffSec / 86400), "day");
   },
 
   applyDom() {

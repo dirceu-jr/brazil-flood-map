@@ -15,6 +15,34 @@ from urllib.parse import quote, urlencode
 
 ANA_BASE = "https://www.ana.gov.br/hidrowebservice/EstacoesTelemetricas"
 USER_AGENT = "BrazilFloodMap/0.2 (+https://igapo.tech/)"
+BRT_TZ = timezone(timedelta(hours=-3))
+
+
+def _to_brt_iso(raw_ts: str) -> str:
+    """Convert ANA's naive Brasília timestamp ('YYYY-MM-DD HH:MM:SS') to RFC 3339 ('...-03:00')."""
+    s = (raw_ts or "").strip()[:19]
+    if not s:
+        return ""
+    if "T" in s and (s.endswith("Z") or "+" in s[10:] or "-" in s[10:]):
+        return s
+    if len(s) == 16:
+        s = f"{s}:00"
+    return f"{s.replace(' ', 'T')}-03:00"
+
+
+def _parse_ana_brt_datetime(raw_ts: str) -> datetime | None:
+    """Parse either ISO-8601 (with offset) or legacy naive ANA BRT timestamp into aware datetime."""
+    if not raw_ts or not isinstance(raw_ts, str):
+        return None
+    s = raw_ts.strip()
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        return dt if dt.tzinfo is not None else dt.replace(tzinfo=BRT_TZ)
+    except ValueError:
+        try:
+            return datetime.strptime(s[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=BRT_TZ)
+        except ValueError:
+            return None
 
 
 def parse_float(val: Any) -> float | None:
@@ -188,7 +216,7 @@ def summarize_station_series(
         cur = hourly.get(hour_key)
         if cur is None:
             hourly[hour_key] = {
-                "ts": hour_key,
+                "ts": _to_brt_iso(hour_key),
                 "cota_m": p["cota_m"],
                 "vazao_m3s": p["vazao_m3s"],
                 "chuva_mm": p["chuva_mm"] or 0.0,
@@ -206,7 +234,7 @@ def summarize_station_series(
 
     return {
         "gauge_id": gid,
-        "timestamp": latest_any["ts"],
+        "timestamp": _to_brt_iso(latest_any["ts"]),
         "cota_cm": cota_cm,
         "cota_m": cota_m,
         "vazao_m3s": vazao_m3s,
@@ -380,19 +408,11 @@ CARRY_FORWARD_MAX_AGE_HOURS = 48.0
 
 def _is_recent_station_reading(station: dict[str, Any], now_utc: datetime) -> bool:
     """Return True if a previous station reading is within CARRY_FORWARD_MAX_AGE_HOURS."""
-    ts = station.get("timestamp")
-    if not ts or not isinstance(ts, str):
+    dt = _parse_ana_brt_datetime(station.get("timestamp", ""))
+    if dt is None:
         return False
-    try:
-        # ANA timestamps are local Brazil time (UTC-3) without offset; allow a 4h buffer
-        dt = datetime.strptime(ts[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
-        age_hours = (now_utc - dt).total_seconds() / 3600.0
-        return -6.0 <= age_hours <= (CARRY_FORWARD_MAX_AGE_HOURS + 4.0)
-    except ValueError:
-        return False
-
-
-BRT_TZ = timezone(timedelta(hours=-3))
+    age_hours = (now_utc - dt.astimezone(timezone.utc)).total_seconds() / 3600.0
+    return -1.0 <= age_hours <= CARRY_FORWARD_MAX_AGE_HOURS
 
 
 def _today_brt_iso() -> str:

@@ -259,14 +259,14 @@ def summarize_station_series(
         elif trend_cm_6h <= -3.0:
             trend_label = "falling"
 
-    # Downsample to hourly buckets for compact hydrograph display
+    # Downsample to hourly buckets for compact hydrograph display (explicit -03:00 BRT ISO-8601)
     hourly: dict[str, dict[str, Any]] = {}
     for p in parsed:
         hour_key = p["ts"][:13] + ":00"
         cur = hourly.get(hour_key)
         if cur is None:
             hourly[hour_key] = {
-                "ts": hour_key,
+                "ts": f"{hour_key.replace(' ', 'T')}:00-03:00",
                 "cota_m": p["cota_m"],
                 "vazao_m3s": p["vazao_m3s"],
                 "chuva_mm": p["chuva_mm"] or 0.0,
@@ -285,7 +285,7 @@ def summarize_station_series(
 
     return {
         "gauge_id": gid,
-        "timestamp": latest_any["ts"],
+        "timestamp": f"{latest_any['ts'].replace(' ', 'T')}-03:00",
         "cota_cm": cota_cm,
         "cota_m": cota_m,
         "vazao_m3s": vazao_m3s,
