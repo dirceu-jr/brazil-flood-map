@@ -253,67 +253,53 @@ def build_overview_payload(
     station_info: dict[str, dict[str, Any]],
     live_snapshot: dict[str, Any],
 ) -> dict[str, Any]:
-    """Assemble the /api/overview JSON payload sorted by flood severity."""
+    """Assemble the compact /api/overview JSON payload sorted by flood severity."""
     live_stations = live_snapshot.get("stations", {})
-    rows: list[dict[str, Any]] = []
+    keyed_rows: list[tuple[tuple[int, float, float], dict[str, Any]]] = []
 
     for gid, meta in metadata.items():
         info = station_info.get(gid, {})
         live = live_stations.get(gid)
         stats = meta.get("stats") or {}
 
-        rows.append(
-            {
-                "gauge_id": gid,
-                "gauge_name": meta["gauge_name"],
-                "gauge_region": meta["gauge_region"],
-                "gauge_lat": meta["gauge_lat"],
-                "gauge_lon": meta["gauge_lon"],
-                "area_km2": meta["area_km2"],
-                "elev_gauge_m": meta.get("elev_gauge_m"),
-                "bankfull_depth_m": meta.get("bankfull_depth_m", 2.5),
-                "bbox": meta["bbox"],
-                "rio_nome": info.get("rio_nome") or "",
-                "municipio_nome": info.get("municipio_nome") or "",
-                "uf": info.get("uf") or "",
-                "operadora": info.get("operadora") or "",
-                "q50": stats.get("q50"),
-                "q90": stats.get("q90"),
-                "q_bankfull": stats.get("q_bankfull"),
-                "q10_yr": stats.get("q10_yr"),
-                "has_live": live is not None,
-                "severity": live["severity"] if live else "offline",
-                "severity_rank": live["severity_rank"] if live else -1,
-                "return_period_label": live["return_period_label"] if live else "No telemetry",
-                "timestamp": live["timestamp"] if live else None,
-                "cota_m": live["cota_m"] if live else None,
-                "vazao_m3s": live["vazao_m3s"] if live else None,
-                "chuva_24h_mm": live["chuva_24h_mm"] if live else None,
-                "trend": live["trend"] if live else None,
-                "cota_trend_cm_6h": live["cota_trend_cm_6h"] if live else None,
-                "q_ratio_bankfull": live["q_ratio_bankfull"] if live else None,
-                "hand_water_level_m": (
-                    live["hand_water_level_m"]
-                    if live
-                    else round(meta.get("bankfull_depth_m", 2.5) * 0.45, 2)
-                ),
-                "overbank_depth_m": live["overbank_depth_m"] if live else 0.0,
-            }
+        severity_rank = live["severity_rank"] if live else -1
+        q_ratio = live["q_ratio_bankfull"] if live else None
+        chuva_24h = live["chuva_24h_mm"] if live else None
+        sort_key = (
+            severity_rank,
+            q_ratio if q_ratio is not None else -1.0,
+            chuva_24h if chuva_24h is not None else -1.0,
         )
 
-    rows.sort(
-        key=lambda x: (
-            x["severity_rank"],
-            x["q_ratio_bankfull"] if x["q_ratio_bankfull"] is not None else -1.0,
-            x["chuva_24h_mm"] if x["chuva_24h_mm"] is not None else -1.0,
-        ),
-        reverse=True,
-    )
+        keyed_rows.append(
+            (
+                sort_key,
+                {
+                    "gauge_id": gid,
+                    "gauge_name": meta["gauge_name"],
+                    "gauge_region": meta["gauge_region"],
+                    "gauge_lat": meta["gauge_lat"],
+                    "gauge_lon": meta["gauge_lon"],
+                    "area_km2": meta["area_km2"],
+                    "rio_nome": info.get("rio_nome") or "",
+                    "municipio_nome": info.get("municipio_nome") or "",
+                    "uf": info.get("uf") or "",
+                    "q50": stats.get("q50"),
+                    "has_live": live is not None,
+                    "severity": live["severity"] if live else "offline",
+                    "cota_m": live["cota_m"] if live else None,
+                    "vazao_m3s": live["vazao_m3s"] if live else None,
+                    "trend": live["trend"] if live else None,
+                    "q_ratio_bankfull": q_ratio,
+                },
+            )
+        )
+
+    keyed_rows.sort(key=lambda item: item[0], reverse=True)
+    rows = [row for _, row in keyed_rows]
 
     return {
         "fetched_at_utc": live_snapshot.get("fetched_at_utc"),
-        "refresh_mode": live_snapshot.get("refresh_mode", "telemetric"),
-        "stations_polled": live_snapshot.get("stations_polled"),
         "total_catchments": len(metadata),
         "live_telemetric_count": len(live_stations),
         "severity_counts": live_snapshot.get("severity_counts", {}),
