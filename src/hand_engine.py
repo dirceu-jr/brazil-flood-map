@@ -688,25 +688,32 @@ def compute_hand_from_dem(
     }
 
 
-async def get_or_compute_catchment_hand(
+async def get_or_compute_catchment_hand_json(
     gauge_id: str,
     gauge_lat: float,
     gauge_lon: float,
-    boundary_geojson: dict[str, Any],
+    load_boundary: Any,
     r2_bucket: Any = None,
-) -> dict[str, Any]:
+) -> str:
     """
-    Load a catchment's HAND package from R2 cache if present; otherwise compute it
-    from AWS Terrarium 30m DEM tiles and persist the result in R2.
+    Return a catchment's serialized HAND JSON string from R2 cache if present;
+    otherwise lazily load its boundary, compute HAND from AWS Terrarium 30m DEM
+    tiles, persist the compact JSON to R2, and return it without extra JSON round-trips.
     """
     cache_key = f"cache/hand/{gauge_id}_v2.json"
     if r2_bucket is not None:
         try:
             cached = await r2_bucket.get(cache_key)
             if cached is not None:
-                return json.loads(await cached.text())
+                raw_text = await cached.text()
+                if raw_text and raw_text.lstrip().startswith("{"):
+                    return raw_text
         except Exception:
             pass
+
+    boundary_geojson = await load_boundary() if callable(load_boundary) else load_boundary
+    if not boundary_geojson:
+        raise FileNotFoundError(f"Boundary geometry for catchment {gauge_id} not found")
 
     dem, bounds, pixel_size_m = await fetch_dem_for_geojson(
         boundary_geojson, target_max_dim=220
@@ -714,15 +721,16 @@ async def get_or_compute_catchment_hand(
     result = compute_hand_from_dem(
         gauge_id, gauge_lat, gauge_lon, boundary_geojson, dem, bounds, pixel_size_m
     )
+    raw_json = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
 
     if r2_bucket is not None:
         try:
             await r2_bucket.put(
                 cache_key,
-                json.dumps(result, ensure_ascii=False),
+                raw_json,
                 httpMetadata={"contentType": "application/json; charset=utf-8"},
             )
         except Exception:
             pass
 
-    return result
+    return raw_json

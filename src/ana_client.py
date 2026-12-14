@@ -346,59 +346,54 @@ def inspect_jwt_expiry(token: str) -> dict[str, Any]:
 async def authenticate_ana(
     identificador: str = "",
     senha: str = "",
-    fallback_token: str = "",
 ) -> tuple[str, str]:
-    """Obtain a fresh ANA HidroWebService Bearer JWT via OAuth (preferred) or fallback token.
+    """Obtain a fresh ANA HidroWebService Bearer JWT via OAuth.
 
-    Returns (token, source) where source is 'oauth' or 'fallback_token'.
+    Returns (token, 'oauth').
     """
     from workers import fetch
 
     ident = (identificador or "").strip()
     pwd = (senha or "").strip()
 
-    if ident and pwd:
-        oauth_headers = {
-            "Identificador": ident,
-            "Senha": pwd,
-            "Accept": "application/json",
-            "User-Agent": USER_AGENT,
-        }
-        last_status = None
-        for attempt in range(3):
-            resp = await fetch(f"{ANA_BASE}/OAUth/v1", headers=oauth_headers)
-            if resp.status == 200:
-                payload = json.loads(await resp.text())
-                items = payload.get("items") or {}
-                tok = (
-                    items.get("tokenautenticacao")
-                    if isinstance(items, dict)
-                    else (
-                        items[0].get("tokenautenticacao")
-                        if isinstance(items, list) and items
-                        else None
-                    )
+    if not ident or not pwd:
+        raise PermissionError(
+            "Missing ANA credentials: set Worker secrets ANA_IDENTIFICADOR and ANA_SENHA."
+        )
+
+    oauth_headers = {
+        "Identificador": ident,
+        "Senha": pwd,
+        "Accept": "application/json",
+        "User-Agent": USER_AGENT,
+    }
+    last_status = None
+    for attempt in range(3):
+        resp = await fetch(f"{ANA_BASE}/OAUth/v1", headers=oauth_headers)
+        if resp.status == 200:
+            payload = json.loads(await resp.text())
+            items = payload.get("items") or {}
+            tok = (
+                items.get("tokenautenticacao")
+                if isinstance(items, dict)
+                else (
+                    items[0].get("tokenautenticacao")
+                    if isinstance(items, list) and items
+                    else None
                 )
-                tok = _strip_bearer(str(tok or ""))
-                if not tok:
-                    raise PermissionError("ANA OAuth response did not include tokenautenticacao")
-                # Short settle pause avoids transient 401s from ANA backend node clock skew right after minting
-                await asyncio.sleep(OAUTH_SETTLE_DELAY_S)
-                return tok, "oauth"
-            last_status = resp.status
-            if resp.status in (502, 503, 504) and attempt < 2:
-                await asyncio.sleep(1.5 * (attempt + 1))
-                continue
-            break
-        raise PermissionError(f"ANA OAuth failed with HTTP {last_status}")
-
-    tok = _strip_bearer(fallback_token)
-    if tok:
-        return tok, "fallback_token"
-
-    raise PermissionError(
-        "Missing ANA credentials: set Worker secrets ANA_IDENTIFICADOR and ANA_SENHA."
-    )
+            )
+            tok = _strip_bearer(str(tok or ""))
+            if not tok:
+                raise PermissionError("ANA OAuth response did not include tokenautenticacao")
+            # Short settle pause avoids transient 401s from ANA backend node clock skew right after minting
+            await asyncio.sleep(OAUTH_SETTLE_DELAY_S)
+            return tok, "oauth"
+        last_status = resp.status
+        if resp.status in (502, 503, 504) and attempt < 2:
+            await asyncio.sleep(1.5 * (attempt + 1))
+            continue
+        break
+    raise PermissionError(f"ANA OAuth failed with HTTP {last_status}")
 
 
 OAUTH_SETTLE_DELAY_S = 2.0

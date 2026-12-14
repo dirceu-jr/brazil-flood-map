@@ -96,8 +96,8 @@ All manual refresh and token-configuration endpoints have been removed; live ANA
 | Method | Endpoint | Description |
 | --- | --- | --- |
 | `GET` | `/api/health` | Service status, catchment count, live station count, and snapshot source (`r2` / `assets_seed`) |
-| `GET` | `/api/overview` | All 897 catchments sorted by live flood severity (cached 60 s) |
-| `GET` | `/api/catchments.geojson` | Forwards to `/data/catchments_simplified.geojson` static asset |
+| `GET` | `/api/overview` | Pre-built overview of all 897 catchments sorted by live flood severity (written by Cron to R2) |
+| `GET` | `/data/catchments_simplified.geojson` | Simplified 897-catchment GeoJSON served directly from Cloudflare Static Assets |
 | `GET` | `/api/catchment/{gauge_id}/detail` | Catchment metadata, live 48 h telemetry, and cached/computed DEM/HAND package |
 
 ## Offline Data Pipelines (Optional)

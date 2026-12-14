@@ -7,8 +7,10 @@ Cloudflare Python Worker entrypoint for Brazil Flood Map.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
+import time
 from typing import Any
 from urllib.parse import urlparse
 
@@ -20,10 +22,20 @@ from ana_client import (
     inspect_jwt_expiry,
     refresh_live_snapshot,
 )
-from hand_engine import get_or_compute_catchment_hand
+from hand_engine import get_or_compute_catchment_hand_json
 
 R2_LIVE_SNAPSHOT_KEY = "live/snapshot.json"
+R2_LIVE_OVERVIEW_KEY = "live/overview.json"
 DETAIL_PATH_RE = re.compile(r"^/api/catchment/([0-9A-Za-z_-]+)/detail$")
+API_CACHE_CONTROL = "public, max-age=60, stale-while-revalidate=300"
+ISOLATE_LIVE_TTL_S = 60.0
+
+# Pure-data isolate caches (never store env, request, or binding handles here).
+# Static asset dicts are immutable for the lifetime of a deploy; live R2 blobs use a short TTL.
+_METADATA_CACHE: dict[str, dict[str, Any]] | None = None
+_STATION_INFO_CACHE: dict[str, dict[str, Any]] | None = None
+_SNAPSHOT_CACHE: tuple[float, dict[str, Any], str] | None = None
+_OVERVIEW_RAW_CACHE: tuple[float, str] | None = None
 
 
 def _log(level: str, event: str, **fields: Any) -> None:
@@ -31,16 +43,26 @@ def _log(level: str, event: str, **fields: Any) -> None:
     print(json.dumps({"level": level, "event": event, **fields}, ensure_ascii=False))
 
 
-def _json_response(
-    payload: dict[str, Any], status: int = 200, cache_control: str = "no-store"
+def _raw_json_response(
+    body: str, status: int = 200, cache_control: str = "no-store"
 ) -> Response:
     return Response(
-        json.dumps(payload, ensure_ascii=False),
+        body,
         status=status,
         headers={
             "Content-Type": "application/json; charset=utf-8",
             "Cache-Control": cache_control,
         },
+    )
+
+
+def _json_response(
+    payload: dict[str, Any], status: int = 200, cache_control: str = "no-store"
+) -> Response:
+    return _raw_json_response(
+        json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+        status=status,
+        cache_control=cache_control,
     )
 
 
@@ -51,7 +73,7 @@ async def _load_asset_json(env: Any, asset_path: str) -> Any | None:
     return json.loads(await resp.text())
 
 
-async def _load_r2_json(env: Any, key: str) -> Any | None:
+async def _load_r2_text(env: Any, key: str) -> str | None:
     bucket = getattr(env, "FLOOD_DATA", None)
     if bucket is None:
         return None
@@ -59,30 +81,102 @@ async def _load_r2_json(env: Any, key: str) -> Any | None:
         obj = await bucket.get(key)
         if obj is None:
             return None
-        return json.loads(await obj.text())
+        return await obj.text()
     except Exception as exc:
         _log("warn", "r2_read_failed", key=key, error=str(exc))
         return None
 
 
-async def _load_live_snapshot(env: Any) -> tuple[dict[str, Any], str]:
+async def _load_r2_json(env: Any, key: str) -> Any | None:
+    raw = await _load_r2_text(env, key)
+    if not raw:
+        return None
+    try:
+        return json.loads(raw)
+    except Exception as exc:
+        _log("warn", "r2_json_parse_failed", key=key, error=str(exc))
+        return None
+
+
+async def _load_live_snapshot(
+    env: Any, *, bypass_cache: bool = False
+) -> tuple[dict[str, Any], str]:
+    global _SNAPSHOT_CACHE
+    now = time.monotonic()
+    if not bypass_cache and _SNAPSHOT_CACHE is not None:
+        cached_at, snap, source = _SNAPSHOT_CACHE
+        if now - cached_at < ISOLATE_LIVE_TTL_S:
+            return snap, source
+
     r2_snap = await _load_r2_json(env, R2_LIVE_SNAPSHOT_KEY)
     if isinstance(r2_snap, dict) and "stations" in r2_snap:
+        _SNAPSHOT_CACHE = (now, r2_snap, "r2")
         return r2_snap, "r2"
     asset_snap = await _load_asset_json(env, "/data/live_snapshot.json")
     if isinstance(asset_snap, dict):
+        _SNAPSHOT_CACHE = (now, asset_snap, "assets_seed")
         return asset_snap, "assets_seed"
     return {"stations": {}, "severity_counts": {}}, "empty"
 
 
 async def _load_station_info(env: Any) -> dict[str, dict[str, Any]]:
+    global _STATION_INFO_CACHE
+    if _STATION_INFO_CACHE is not None:
+        return _STATION_INFO_CACHE
     asset_info = await _load_asset_json(env, "/data/ana_station_info.json")
-    return asset_info if isinstance(asset_info, dict) else {}
+    if isinstance(asset_info, dict):
+        _STATION_INFO_CACHE = asset_info
+        return asset_info
+    return {}
 
 
 async def _load_metadata(env: Any) -> dict[str, dict[str, Any]]:
+    global _METADATA_CACHE
+    if _METADATA_CACHE is not None:
+        return _METADATA_CACHE
     meta = await _load_asset_json(env, "/data/catchments_metadata.json")
-    return meta if isinstance(meta, dict) else {}
+    if isinstance(meta, dict):
+        _METADATA_CACHE = meta
+        return meta
+    return {}
+
+
+async def _load_or_build_overview_raw(env: Any) -> str:
+    """Return pre-built overview JSON from isolate/R2 cache, backfilling R2 once if absent."""
+    global _OVERVIEW_RAW_CACHE
+    now = time.monotonic()
+    if _OVERVIEW_RAW_CACHE is not None:
+        cached_at, raw = _OVERVIEW_RAW_CACHE
+        if now - cached_at < ISOLATE_LIVE_TTL_S:
+            return raw
+
+    r2_raw = await _load_r2_text(env, R2_LIVE_OVERVIEW_KEY)
+    if r2_raw and r2_raw.lstrip().startswith("{"):
+        _OVERVIEW_RAW_CACHE = (now, r2_raw)
+        return r2_raw
+
+    # Cold-deploy fallback before the next Cron run populates live/overview.json
+    metadata, station_info, (snapshot, snap_source) = await asyncio.gather(
+        _load_metadata(env),
+        _load_station_info(env),
+        _load_live_snapshot(env),
+    )
+    payload = build_overview_payload(metadata, station_info, snapshot)
+    raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    _OVERVIEW_RAW_CACHE = (now, raw)
+
+    bucket = getattr(env, "FLOOD_DATA", None)
+    if bucket is not None and snap_source == "r2":
+        try:
+            await bucket.put(
+                R2_LIVE_OVERVIEW_KEY,
+                raw,
+                httpMetadata={"contentType": "application/json; charset=utf-8"},
+            )
+        except Exception as exc:
+            _log("warn", "r2_overview_backfill_failed", error=str(exc))
+
+    return raw
 
 
 class Default(WorkerEntrypoint):
@@ -94,8 +188,10 @@ class Default(WorkerEntrypoint):
             return _json_response({"detail": "Method not allowed"}, status=405)
 
         if path == "/api/health":
-            metadata = await _load_metadata(self.env)
-            snapshot, source = await _load_live_snapshot(self.env)
+            metadata, (snapshot, source) = await asyncio.gather(
+                _load_metadata(self.env),
+                _load_live_snapshot(self.env, bypass_cache=True),
+            )
             return _json_response(
                 {
                     "ok": True,
@@ -107,16 +203,8 @@ class Default(WorkerEntrypoint):
             )
 
         if path == "/api/overview":
-            metadata = await _load_metadata(self.env)
-            station_info = await _load_station_info(self.env)
-            snapshot, _ = await _load_live_snapshot(self.env)
-            payload = build_overview_payload(metadata, station_info, snapshot)
-            return _json_response(payload, cache_control="public, max-age=60")
-
-        if path == "/api/catchments.geojson":
-            return await self.env.ASSETS.fetch(
-                "https://assets.local/data/catchments_simplified.geojson"
-            )
+            raw_overview = await _load_or_build_overview_raw(self.env)
+            return _raw_json_response(raw_overview, cache_control=API_CACHE_CONTROL)
 
         match = DETAIL_PATH_RE.match(path)
         if match:
@@ -126,25 +214,23 @@ class Default(WorkerEntrypoint):
             if not meta:
                 return _json_response({"detail": f"Catchment {gid} not found"}, status=404)
 
-            boundary = await _load_asset_json(self.env, f"/data/boundaries/{gid}.json")
-            if not boundary:
-                return _json_response(
-                    {"detail": f"Boundary geometry for catchment {gid} not found"},
-                    status=404,
-                )
-
-            station_info = await _load_station_info(self.env)
-            snapshot, _ = await _load_live_snapshot(self.env)
-            live = snapshot.get("stations", {}).get(gid)
+            async def _lazy_load_boundary() -> Any | None:
+                return await _load_asset_json(self.env, f"/data/boundaries/{gid}.json")
 
             try:
-                hand_pkg = await get_or_compute_catchment_hand(
-                    gauge_id=gid,
-                    gauge_lat=meta["gauge_lat"],
-                    gauge_lon=meta["gauge_lon"],
-                    boundary_geojson=boundary,
-                    r2_bucket=getattr(self.env, "FLOOD_DATA", None),
+                station_info, (snapshot, _), hand_json = await asyncio.gather(
+                    _load_station_info(self.env),
+                    _load_live_snapshot(self.env),
+                    get_or_compute_catchment_hand_json(
+                        gauge_id=gid,
+                        gauge_lat=meta["gauge_lat"],
+                        gauge_lon=meta["gauge_lon"],
+                        load_boundary=_lazy_load_boundary,
+                        r2_bucket=getattr(self.env, "FLOOD_DATA", None),
+                    ),
                 )
+            except FileNotFoundError as exc:
+                return _json_response({"detail": str(exc)}, status=404)
             except Exception as exc:
                 _log("error", "hand_compute_failed", gauge_id=gid, error=str(exc))
                 return _json_response(
@@ -152,16 +238,20 @@ class Default(WorkerEntrypoint):
                     status=502,
                 )
 
-            return _json_response(
+            live = snapshot.get("stations", {}).get(gid)
+            envelope = json.dumps(
                 {
                     "gauge_id": gid,
                     "meta": meta,
                     "station_info": station_info.get(gid, {}),
                     "live": live,
-                    "hand": hand_pkg,
                 },
-                cache_control="public, max-age=60",
+                ensure_ascii=False,
+                separators=(",", ":"),
             )
+            # Splice pre-serialized HAND JSON directly to avoid parsing & re-dumping 150-400 KB
+            body = f'{envelope[:-1]},"hand":{hand_json}}}'
+            return _raw_json_response(body, cache_control=API_CACHE_CONTROL)
 
         if path.startswith("/api/"):
             return _json_response({"detail": "Not found"}, status=404)
@@ -172,6 +262,7 @@ class Default(WorkerEntrypoint):
         self, controller: Any, env: Any = None, ctx: Any = None
     ) -> None:
         """Cron Trigger handler: authenticate with ANA OAuth and refresh live telemetry in R2."""
+        global _SNAPSHOT_CACHE, _OVERVIEW_RAW_CACHE
         runtime_env = self.env if getattr(self, "env", None) is not None else env
         cron_expr = getattr(controller, "cron", "unknown")
         mode = getattr(runtime_env, "ANA_REFRESH_MODE", "telemetric") or "telemetric"
@@ -181,7 +272,6 @@ class Default(WorkerEntrypoint):
             token, auth_source = await authenticate_ana(
                 identificador=getattr(runtime_env, "ANA_IDENTIFICADOR", ""),
                 senha=getattr(runtime_env, "ANA_SENHA", ""),
-                fallback_token=getattr(runtime_env, "ANA_TOKEN", ""),
             )
             jwt_info = inspect_jwt_expiry(token)
             _log(
@@ -192,9 +282,11 @@ class Default(WorkerEntrypoint):
                 is_jwt=jwt_info["is_jwt"],
                 token_remaining_seconds=jwt_info["remaining_seconds"],
             )
-            metadata = await _load_metadata(runtime_env)
-            station_info = await _load_station_info(runtime_env)
-            prev_snapshot, _ = await _load_live_snapshot(runtime_env)
+            metadata, station_info, (prev_snapshot, _) = await asyncio.gather(
+                _load_metadata(runtime_env),
+                _load_station_info(runtime_env),
+                _load_live_snapshot(runtime_env, bypass_cache=True),
+            )
 
             snapshot = await refresh_live_snapshot(
                 metadata=metadata,
@@ -203,16 +295,24 @@ class Default(WorkerEntrypoint):
                 token=token,
                 mode=mode,
             )
+            overview_payload = build_overview_payload(metadata, station_info, snapshot)
 
             bucket = getattr(runtime_env, "FLOOD_DATA", None)
             if bucket is None:
                 raise RuntimeError("Missing R2 binding FLOOD_DATA")
 
-            await bucket.put(
-                R2_LIVE_SNAPSHOT_KEY,
-                json.dumps(snapshot, ensure_ascii=False),
-                httpMetadata={"contentType": "application/json; charset=utf-8"},
+            snapshot_raw = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"))
+            overview_raw = json.dumps(overview_payload, ensure_ascii=False, separators=(",", ":"))
+            json_meta = {"contentType": "application/json; charset=utf-8"}
+
+            await asyncio.gather(
+                bucket.put(R2_LIVE_SNAPSHOT_KEY, snapshot_raw, httpMetadata=json_meta),
+                bucket.put(R2_LIVE_OVERVIEW_KEY, overview_raw, httpMetadata=json_meta),
             )
+            now = time.monotonic()
+            _SNAPSHOT_CACHE = (now, snapshot, "r2")
+            _OVERVIEW_RAW_CACHE = (now, overview_raw)
+
             _log(
                 "info",
                 "ana_cron_completed",
