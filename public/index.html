@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Mapa de Áreas Inundadas do Brasil — CAMELS-BR × ANA × DEM/HAND</title>
+  <title>Mapa de Áreas Inundadas do Brasil</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="icon" href="/favicon.ico" sizes="32x32">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -106,7 +106,7 @@
       <section class="card map-card" aria-labelledby="map-card-title">
         <div class="card-header">
           <div class="card-title-group">
-            <h2 id="map-card-title" data-i18n="map.title">Área Inundada — DEM / HAND</h2>
+            <h2 id="map-card-title" data-i18n="map.title">Área Inundada</h2>
             <span id="map-basin-subtitle" class="card-subtitle" data-i18n="map.selectPrompt">Selecione uma bacia para visualizar a inundação</span>
           </div>
           <div class="map-header-controls">
@@ -120,10 +120,10 @@
         </div>
 
         <div class="map-frame">
-          <div id="map" role="region" data-i18n-aria="map.regionAria" aria-label="Mapa interativo Leaflet mostrando bacias brasileiras e áreas inundadas HAND"></div>
+          <div id="map" role="region" data-i18n-aria="map.regionAria" aria-label="Mapa interativo mostrando bacias brasileiras e áreas inundadas"></div>
           <div id="map-loading" class="map-loading" hidden aria-live="polite">
             <span class="spinner" aria-hidden="true"></span>
-            <span id="map-loading-text" data-i18n="map.loadingDefault">Calculando DEM 30m e mancha HAND…</span>
+            <span id="map-loading-text" data-i18n="map.loadingDefault">Calculando relevo e área inundada…</span>
           </div>
           <div class="map-floating-bar">
             <label class="toggle-chip">
@@ -167,7 +167,7 @@
               <span id="transect-meta" class="card-subtitle" data-i18n="cs.dragHint">Arraste os pontos A / A&prime; no mapa para reposicionar</span>
             </div>
             <div class="cross-section-tools">
-              <span class="unit-label" data-i18n="cs.unit">Elevação HAND (m)</span>
+              <span class="unit-label" data-i18n="cs.unit">Altura acima do rio (m)</span>
               <button type="button" id="btn-zoom-relief" class="chip-btn" aria-pressed="false" data-i18n="cs.fullRelief">Relevo Total</button>
             </div>
           </div>
@@ -181,7 +181,7 @@
               aria-labelledby="cross-section-svg-title cross-section-svg-desc"
             >
               <title id="cross-section-svg-title">Perfil transversal do vale ao longo do corte A até A-linha</title>
-              <desc id="cross-section-svg-desc">Perfil HAND do terreno, nível de calha cheia e lâmina d'água inundada.</desc>
+              <desc id="cross-section-svg-desc">Perfil do terreno no vale, nível de calha cheia e lâmina d'água inundada.</desc>
             </svg>
             <p id="cross-section-empty" class="chart-empty-overlay" data-i18n="cs.emptyPrompt">Selecione uma bacia no mapa ou na lista para visualizar o perfil e a inundação</p>
           </div>
@@ -189,7 +189,7 @@
           <div class="stage-simulator">
             <div class="simulator-top">
               <label for="stage-slider" class="sim-label">
-                <span data-i18n="sim.label">Nível d'Água (lâmina HAND):</span>
+                <span data-i18n="sim.label">Nível acima do leito:</span>
                 <strong id="stage-readout" class="mono">— m</strong>
                 <span id="stage-mode-badge" class="mode-pill mode-live" data-i18n="sim.modeLive">ANA ao Vivo</span>
               </label>
@@ -240,7 +240,7 @@
         <article class="card hydrograph-card" aria-labelledby="hydrograph-title">
           <div class="card-header">
             <div class="card-title-group">
-              <h2 id="hydrograph-title" data-i18n="hydro.title">Telemetria ANA (48h) e Referências CAMELS-BR</h2>
+              <h2 id="hydrograph-title" data-i18n="hydro.title">Telemetria ANA (48h) e Histórico</h2>
               <span id="hydrograph-subtitle" class="card-subtitle" data-i18n="hydro.subtitleDefault">Cota, vazão e períodos de retorno históricos</span>
             </div>
             <span id="severity-badge" class="severity-badge severity-normal">—</span>
@@ -260,7 +260,7 @@
 
             <div class="baseline-bar-block">
               <div class="baseline-head">
-                <span class="muted-label" data-i18n="hydro.contextTitle">Contexto Histórico de Vazões (CAMELS-BR)</span>
+                <span class="muted-label" data-i18n="hydro.contextTitle">Histórico de Vazões</span>
                 <span id="baseline-years" class="muted-label mono">—</span>
               </div>
               <div id="baseline-meter" class="baseline-meter"></div>
