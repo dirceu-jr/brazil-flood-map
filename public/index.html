@@ -192,7 +192,7 @@
               <label for="stage-slider" class="sim-label">
                 <span data-i18n="sim.label">Nível acima do leito:</span>
                 <strong id="stage-readout" class="mono">— m</strong>
-                <span id="stage-mode-badge" class="mode-pill mode-live" data-i18n="sim.modeLive">ANA ao Vivo</span>
+                <span id="stage-mode-badge" class="mode-pill mode-live" data-i18n="sim.modeBaseline">Referência</span>
               </label>
               <button type="button" id="btn-reset-live" class="text-btn" hidden data-i18n="sim.resetLive">Voltar ao valor ao vivo</button>
             </div>
@@ -203,6 +203,7 @@
               max="18"
               step="0.05"
               value="3.0"
+              disabled
               data-i18n-aria="sim.sliderAria"
               aria-label="Simular nível d'água em metros acima do canal do rio"
             >
@@ -244,7 +245,7 @@
               <h2 id="hydrograph-title" data-i18n="hydro.title">Telemetria ANA (48h) e Histórico</h2>
               <span id="hydrograph-subtitle" class="card-subtitle" data-i18n="hydro.subtitleDefault">Cota, vazão e períodos de retorno históricos</span>
             </div>
-            <span id="severity-badge" class="severity-badge severity-normal">—</span>
+            <span id="severity-badge" class="severity-badge severity-offline">—</span>
           </div>
 
           <div class="hydrograph-grid">
