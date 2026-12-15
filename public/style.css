@@ -967,28 +967,37 @@ img {
 }
 
 .sim-actions .forecast-preview-btn,
-.sim-actions .text-btn {
+.sim-actions .reset-live-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   block-size: 24px;
-  line-height: 1;
-  white-space: nowrap;
-}
-
-.sim-actions .forecast-preview-btn[hidden],
-.sim-actions .text-btn[hidden] {
-  display: none;
-}
-
-.sim-actions .text-btn {
-  padding: 0 6px;
-}
-
-.forecast-preview-btn {
   padding: 0 9px;
   font-size: 11px;
   font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.sim-actions .forecast-preview-btn[hidden],
+.sim-actions .reset-live-btn[hidden] {
+  display: none;
+}
+
+.reset-live-btn {
+  color: var(--water-blue-deep);
+  background: #eff6ff;
+  border-color: #bfdbfe;
+}
+
+.reset-live-btn:hover {
+  background: #dbeafe;
+  border-color: #93c5fd;
+  color: #1e40af;
+}
+
+.forecast-preview-btn {
   color: #6d28d9;
   background: #f5f3ff;
   border-color: #ddd6fe;
