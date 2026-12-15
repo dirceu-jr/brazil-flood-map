@@ -10,6 +10,7 @@ const TRANSLATIONS = {
 
     "kpi.groupAria": "Filtrar bacias por situação de cheia ao vivo",
     "kpi.flood": "Inundação",
+    "kpi.forecast": "Previsão 7d",
     "kpi.attention": "Vazão Alta",
     "kpi.live": "Ao Vivo",
     "kpi.all": "Todas",
@@ -78,6 +79,12 @@ const TRANSLATIONS = {
     "map.gaugeTooltip": "<strong>Estação ANA {id}</strong><br>{name}",
     "map.noDischarge": "Sem vazão",
     "map.cotaLabel": "Cota {m} m",
+    "map.forecastTooltip": "Previsão · {date} (+{n}d)",
+
+    "playback.aria": "Reproduzir previsão de cheias para os próximos 7 dias",
+    "playback.playAria": "Reproduzir previsão de 7 dias",
+    "playback.pauseAria": "Pausar previsão de 7 dias",
+    "playback.today": "Hoje",
 
     "cs.title": "Perfil Transversal do Vale (A–A′)",
     "cs.dragHint": "Arraste os pontos A / A′ no mapa para reposicionar",
@@ -133,6 +140,10 @@ const TRANSLATIONS = {
     "hydro.yForecastOnly": "Vazão prevista (m³/s) · 7 dias",
     "hydro.yStage": "Cota (m) + Barras de chuva",
     "hydro.nowTick": "Agora",
+    "hydro.peakToday": "Pico hoje ({date})",
+    "hydro.peakTomorrow": "Pico amanhã ({date})",
+    "hydro.peakInDays": "Pico em {n}d ({date})",
+    "hydro.peakTitle": "Pico previsto de {q} m³/s em {date}",
     "hydro.bankfullQ": "Calha cheia {q} m³/s",
     "hydro.contextTitle": "Histórico de Vazões",
     "hydro.years": "{min}–{max} ({n} anos)",
@@ -182,6 +193,7 @@ const TRANSLATIONS = {
 
     "kpi.groupAria": "Filter basins by live flood status",
     "kpi.flood": "Flooding",
+    "kpi.forecast": "7d Forecast",
     "kpi.attention": "High Flow",
     "kpi.live": "Live Gauges",
     "kpi.all": "All Basins",
@@ -250,6 +262,12 @@ const TRANSLATIONS = {
     "map.gaugeTooltip": "<strong>ANA Gauge {id}</strong><br>{name}",
     "map.noDischarge": "No discharge",
     "map.cotaLabel": "Stage {m} m",
+    "map.forecastTooltip": "Forecast · {date} (+{n}d)",
+
+    "playback.aria": "Play 7-day flood forecast on map",
+    "playback.playAria": "Play 7-day forecast",
+    "playback.pauseAria": "Pause 7-day forecast",
+    "playback.today": "Today",
 
     "cs.title": "Valley Cross-Section (A–A′)",
     "cs.dragHint": "Drag A / A′ handles on the map to relocate",
@@ -305,6 +323,10 @@ const TRANSLATIONS = {
     "hydro.yForecastOnly": "Forecast discharge (m³/s) · 7 days",
     "hydro.yStage": "Stage (m) + Rain bars",
     "hydro.nowTick": "Now",
+    "hydro.peakToday": "Peak today ({date})",
+    "hydro.peakTomorrow": "Peak tomorrow ({date})",
+    "hydro.peakInDays": "Peak in {n}d ({date})",
+    "hydro.peakTitle": "Forecast peak of {q} m³/s on {date}",
     "hydro.bankfullQ": "Bankfull {q} m³/s",
     "hydro.contextTitle": "Historical Flow Reference",
     "hydro.years": "{min}–{max} ({n} yrs)",

@@ -193,6 +193,11 @@ img {
   box-shadow: 0 0 0 3px rgba(217, 59, 48, 0.22);
 }
 
+.dot-forecast {
+  background: #7c3aed;
+  box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.2);
+}
+
 .dot-attention {
   background: var(--attention-amber);
 }
@@ -633,6 +638,128 @@ img {
   to {
     transform: rotate(360deg);
   }
+}
+
+.forecast-playback-bar {
+  position: absolute;
+  inset: 10px 10px auto auto;
+  z-index: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-inline-size: calc(100% - 58px);
+  padding: 4px 6px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 2px 10px rgba(17, 24, 39, 0.12);
+  backdrop-filter: blur(8px);
+}
+
+.forecast-playback-bar[hidden] {
+  display: none;
+}
+
+.playback-play-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 24px;
+  block-size: 24px;
+  flex: none;
+  border: 0;
+  border-radius: 50%;
+  background: #7c3aed;
+  color: #ffffff;
+  cursor: pointer;
+  transition: background-color 0.15s ease, transform 0.12s ease;
+}
+
+.playback-play-btn:hover {
+  background: #6d28d9;
+}
+
+.playback-play-btn:focus-visible {
+  outline: 2px solid #7c3aed;
+  outline-offset: 2px;
+}
+
+.playback-days {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.playback-days::-webkit-scrollbar {
+  display: none;
+}
+
+.playback-day-btn {
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 5px 7px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.playback-day-btn:hover {
+  background: var(--bg-plot);
+  color: var(--text-primary);
+}
+
+.playback-day-btn[aria-pressed="true"] {
+  background: #111827;
+  color: #ffffff;
+}
+
+.playback-day-btn.is-forecast[aria-pressed="true"] {
+  background: #7c3aed;
+  color: #ffffff;
+}
+
+.playback-date-label {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #6d28d9;
+  padding: 0 5px 0 3px;
+  white-space: nowrap;
+}
+
+.hydro-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.peak-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  color: #6d28d9;
+  background: #ede9fe;
+  border: 1px solid #ddd6fe;
+}
+
+.peak-badge.is-alert {
+  color: #b91c1c;
+  background: #fef2f2;
+  border-color: #fecaca;
 }
 
 .map-floating-bar {

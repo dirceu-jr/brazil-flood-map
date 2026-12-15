@@ -219,12 +219,23 @@ def build_station_forecast(
     if len(days) < 2:
         return None
 
-    # Evaluate peak over the upcoming forecast horizon (days[1:] if >= 2 days)
+    # Evaluate peak & per-day severity codes over the upcoming forecast horizon (days[1:])
     horizon = days[1:] if len(days) > 1 else days
-    peak_day = max(horizon, key=lambda x: x["q"])
-    peak_q = float(peak_day["q"])
-    peak_flood = classify_flood(peak_q, None, None, meta)
+    sev_char = {"normal": "n", "attention": "a", "flood": "f", "severe": "s"}
+    day_codes: list[str] = []
+    peak_day = horizon[0]
+    peak_q = -1.0
+    peak_flood: dict[str, Any] | None = None
+    for d in horizon:
+        q_val = float(d["q"])
+        fl = classify_flood(q_val, None, None, meta)
+        day_codes.append(sev_char.get(fl["severity"], "n"))
+        if q_val > peak_q:
+            peak_q = q_val
+            peak_day = d
+            peak_flood = fl
 
+    assert peak_flood is not None
     return {
         "anchored": anchored,
         "reliable": reliable,
@@ -234,5 +245,6 @@ def build_station_forecast(
         "peak_severity": peak_flood["severity"],
         "peak_severity_rank": peak_flood["severity_rank"],
         "peak_return_period_label": peak_flood["return_period_label"],
+        "day_severities": "".join(day_codes),
         "days": days,
     }

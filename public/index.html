@@ -40,6 +40,11 @@
           <strong id="kpi-flood-count">—</strong>
           <span data-i18n="kpi.flood">Inundação</span>
         </button>
+        <button type="button" class="kpi-pill kpi-forecast" data-filter="forecast" aria-pressed="false">
+          <span class="dot dot-forecast" aria-hidden="true"></span>
+          <strong id="kpi-forecast-count">—</strong>
+          <span data-i18n="kpi.forecast">Previsão 7d</span>
+        </button>
         <button type="button" class="kpi-pill kpi-attention" data-filter="attention" aria-pressed="false">
           <span class="dot dot-attention" aria-hidden="true"></span>
           <strong id="kpi-attention-count">—</strong>
@@ -124,6 +129,32 @@
           <div id="map-loading" class="map-loading" hidden aria-live="polite">
             <span class="spinner" aria-hidden="true"></span>
             <span id="map-loading-text" data-i18n="map.loadingDefault">Calculando relevo e área inundada…</span>
+          </div>
+          <div
+            id="forecast-playback-bar"
+            class="forecast-playback-bar"
+            role="group"
+            data-i18n-aria="playback.aria"
+            aria-label="Reproduzir previsão de cheias para os próximos 7 dias"
+            hidden
+          >
+            <button
+              type="button"
+              id="btn-playback-toggle"
+              class="playback-play-btn"
+              data-i18n-aria="playback.playAria"
+              aria-label="Reproduzir previsão"
+              aria-pressed="false"
+            >
+              <svg id="icon-playback-play" viewBox="0 0 16 16" width="12" height="12" fill="currentColor" aria-hidden="true">
+                <path d="M4 3.2v9.6L12.5 8 4 3.2Z" />
+              </svg>
+              <svg id="icon-playback-pause" viewBox="0 0 16 16" width="12" height="12" fill="currentColor" aria-hidden="true" hidden>
+                <path d="M3.5 3h3v10h-3V3Zm6 0h3v10h-3V3Z" />
+              </svg>
+            </button>
+            <div id="playback-days" class="playback-days"></div>
+            <span id="playback-date-label" class="playback-date-label" hidden></span>
           </div>
           <div class="map-floating-bar">
             <label class="toggle-chip">
@@ -248,7 +279,10 @@
               <h2 id="hydrograph-title" data-i18n="hydro.title">Telemetria ANA (48h) e Histórico</h2>
               <span id="hydrograph-subtitle" class="card-subtitle" data-i18n="hydro.subtitleDefault">Cota, vazão e períodos de retorno históricos</span>
             </div>
-            <span id="severity-badge" class="severity-badge severity-offline">—</span>
+            <div class="hydro-badges">
+              <span id="forecast-peak-badge" class="peak-badge" hidden></span>
+              <span id="severity-badge" class="severity-badge severity-offline">—</span>
+            </div>
           </div>
 
           <div class="hydrograph-grid">

@@ -259,6 +259,12 @@ def build_overview_payload(
 
     live_stations = live_snapshot.get("stations", {})
     fc_stations = (forecasts_snapshot or {}).get("stations", {})
+    forecast_dates: list[str] = []
+    for raw_fc in fc_stations.values():
+        t_list = raw_fc.get("t") if isinstance(raw_fc, dict) else None
+        if isinstance(t_list, list) and len(t_list) >= 2:
+            forecast_dates = [str(d) for d in t_list[1:8]]
+            break
     keyed_rows: list[tuple[tuple[int, float, float], dict[str, Any]]] = []
 
     for gid, meta in metadata.items():
@@ -276,11 +282,14 @@ def build_overview_payload(
         )
 
         fc_sev: str | None = None
+        fc_days: str | None = None
         raw_fc = fc_stations.get(gid)
         if raw_fc:
             fc = build_station_forecast(raw_fc, meta, live)
-            if fc and fc["peak_severity"] in ("severe", "flood", "attention"):
-                fc_sev = fc["peak_severity"]
+            if fc:
+                fc_days = fc.get("day_severities") or None
+                if fc["peak_severity"] in ("severe", "flood", "attention"):
+                    fc_sev = fc["peak_severity"]
 
         keyed_rows.append(
             (
@@ -303,6 +312,7 @@ def build_overview_payload(
                     "trend": live["trend"] if live else None,
                     "q_ratio_bankfull": q_ratio,
                     "forecast_severity": fc_sev,
+                    "fc_days": fc_days,
                 },
             )
         )
@@ -313,6 +323,7 @@ def build_overview_payload(
     return {
         "fetched_at_utc": live_snapshot.get("fetched_at_utc"),
         "forecast_fetched_at_utc": (forecasts_snapshot or {}).get("fetched_at_utc"),
+        "forecast_dates": forecast_dates,
         "total_catchments": len(metadata),
         "live_telemetric_count": len(live_stations),
         "severity_counts": live_snapshot.get("severity_counts", {}),

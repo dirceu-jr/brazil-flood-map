@@ -8,7 +8,9 @@ const fmtShortDay = (isoDate) => window.I18N.fmtShortDay(isoDate);
 const fmtFullDateTime = (iso) => window.I18N.fmtFullDateTime(iso);
 const fmtRelative = (iso) => window.I18N.fmtRelative(iso);
 
-const VALID_FILTERS = new Set(["flood", "attention", "live", "all"]);
+const VALID_FILTERS = new Set(["flood", "forecast", "attention", "live", "all"]);
+const FC_CODE_TO_SEV = { n: "normal", a: "attention", f: "flood", s: "severe" };
+const PLAYBACK_STEP_MS = 950;
 const AUTO_REFRESH_MS = 5 * 60 * 1000; // 5 minutes
 const STALE_THRESHOLD_MS = 90 * 60 * 1000; // 90 minutes
 const BRAZIL_CENTER = [-14.24, -54.39];
@@ -35,6 +37,8 @@ const STATE = {
   isRefreshingOverview: false,
   crossSectionPlot: null,
   hydrographPlot: null,
+  forecastDayOffset: 0, // 0 = live today, 1..7 = forecast days +1..+7
+  playbackTimer: null,
 };
 
 // Leaflet layers & handles
@@ -79,6 +83,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
 function onLanguageChange() {
   updateHeaderKPIs();
+  renderPlaybackBar();
   renderBasinList();
   renderOverviewLayers();
   if (STATE.detail) {
@@ -275,6 +280,8 @@ function bindUI() {
   });
 
   // Basemap switcher
+  document.getElementById("btn-playback-toggle").addEventListener("click", toggleForecastPlayback);
+
   document.querySelectorAll(".seg-btn[data-basemap]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const target = btn.dataset.basemap;
@@ -367,6 +374,7 @@ async function loadInitialData() {
     }
 
     updateHeaderKPIs();
+    renderPlaybackBar();
     renderOverviewLayers();
     renderBasinList();
 
@@ -450,6 +458,7 @@ async function refreshOverviewBackground() {
     STATE.catchmentsById = new Map(nextOverview.catchments.map((c) => [c.gauge_id, c]));
 
     updateHeaderKPIs();
+    renderPlaybackBar();
     renderOverviewLayers();
     renderBasinList();
 
@@ -503,9 +512,11 @@ function startAutoRefreshLoop() {
   }, 60 * 1000);
 
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) {
+    if (document.hidden) {
+      stopForecastPlayback();
+    } else {
       updateSnapshotFreshness();
-      if (STATE.detail?.live) updateHydrographSubtitle(STATE.detail.live);
+      if (STATE.detail?.live) updateHydrographSubtitle(STATE.detail.live, STATE.detail.forecast);
       if (Date.now() - STATE.lastOverviewFetchMs >= AUTO_REFRESH_MS) {
         refreshOverviewBackground();
       }
@@ -518,7 +529,11 @@ function updateHeaderKPIs() {
   if (!ov) return;
   const counts = ov.severity_counts || {};
   const floodTotal = (counts.severe || 0) + (counts.flood || 0);
+  const fcFloodTotal = (ov.catchments || []).filter(
+    (c) => c.forecast_severity === "flood" || c.forecast_severity === "severe"
+  ).length;
   document.getElementById("kpi-flood-count").textContent = String(floodTotal);
+  document.getElementById("kpi-forecast-count").textContent = String(fcFloodTotal);
   document.getElementById("kpi-attention-count").textContent = String(counts.attention || 0);
   document.getElementById("kpi-live-count").textContent = String(ov.live_telemetric_count || 0);
   document.getElementById("kpi-total-count").textContent = String(ov.total_catchments || 897);
@@ -526,12 +541,127 @@ function updateHeaderKPIs() {
   updateSnapshotFreshness();
 }
 
+function getDisplaySeverity(c) {
+  if (!c) return "offline";
+  const off = STATE.forecastDayOffset;
+  if (off > 0) {
+    if (typeof c.fc_days === "string" && off <= c.fc_days.length) {
+      return FC_CODE_TO_SEV[c.fc_days[off - 1]] || "offline";
+    }
+    return "offline";
+  }
+  return c.severity || "offline";
+}
+
+function stopForecastPlayback() {
+  if (STATE.playbackTimer) {
+    window.clearInterval(STATE.playbackTimer);
+    STATE.playbackTimer = null;
+  }
+  const btn = document.getElementById("btn-playback-toggle");
+  const playIcon = document.getElementById("icon-playback-play");
+  const pauseIcon = document.getElementById("icon-playback-pause");
+  if (btn) {
+    btn.setAttribute("aria-pressed", "false");
+    btn.setAttribute("aria-label", t("playback.playAria"));
+  }
+  if (playIcon) playIcon.hidden = false;
+  if (pauseIcon) pauseIcon.hidden = true;
+}
+
+function toggleForecastPlayback() {
+  const dates = STATE.overview?.forecast_dates || [];
+  if (!dates.length) return;
+  if (STATE.playbackTimer) {
+    stopForecastPlayback();
+    return;
+  }
+  const btn = document.getElementById("btn-playback-toggle");
+  const playIcon = document.getElementById("icon-playback-play");
+  const pauseIcon = document.getElementById("icon-playback-pause");
+  if (btn) {
+    btn.setAttribute("aria-pressed", "true");
+    btn.setAttribute("aria-label", t("playback.pauseAria"));
+  }
+  if (playIcon) playIcon.hidden = true;
+  if (pauseIcon) pauseIcon.hidden = false;
+
+  const maxDay = dates.length;
+  setForecastDayOffset((STATE.forecastDayOffset + 1) % (maxDay + 1));
+  STATE.playbackTimer = window.setInterval(() => {
+    setForecastDayOffset((STATE.forecastDayOffset + 1) % (maxDay + 1));
+  }, PLAYBACK_STEP_MS);
+}
+
+function setForecastDayOffset(offset) {
+  const dates = STATE.overview?.forecast_dates || [];
+  const clamped = Math.max(0, Math.min(dates.length, offset));
+  if (clamped === STATE.forecastDayOffset) return;
+  STATE.forecastDayOffset = clamped;
+  renderPlaybackBar();
+  renderOverviewLayers();
+  renderBasinList();
+}
+
+function renderPlaybackBar() {
+  const bar = document.getElementById("forecast-playback-bar");
+  const daysEl = document.getElementById("playback-days");
+  const dateLbl = document.getElementById("playback-date-label");
+  if (!bar || !daysEl || !dateLbl) return;
+
+  const dates = STATE.overview?.forecast_dates || [];
+  if (!dates.length) {
+    stopForecastPlayback();
+    STATE.forecastDayOffset = 0;
+    bar.hidden = true;
+    return;
+  }
+
+  if (STATE.forecastDayOffset > dates.length) {
+    STATE.forecastDayOffset = 0;
+  }
+  bar.hidden = false;
+
+  const frag = document.createDocumentFragment();
+  for (let i = 0; i <= dates.length; i++) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = `playback-day-btn${i > 0 ? " is-forecast" : ""}`;
+    b.setAttribute("aria-pressed", String(STATE.forecastDayOffset === i));
+    if (i === 0) {
+      b.textContent = t("playback.today");
+    } else {
+      b.textContent = `+${i}d`;
+      b.title = fmtShortDay(dates[i - 1]);
+    }
+    b.addEventListener("click", () => {
+      stopForecastPlayback();
+      setForecastDayOffset(i);
+    });
+    frag.appendChild(b);
+  }
+  daysEl.replaceChildren(frag);
+
+  if (STATE.forecastDayOffset > 0) {
+    dateLbl.textContent = fmtShortDay(dates[STATE.forecastDayOffset - 1]);
+    dateLbl.hidden = false;
+  } else {
+    dateLbl.hidden = true;
+  }
+}
+
 function matchesActiveFilter(c) {
   if (!c) return false;
   if (c.gauge_id === STATE.selectedId) return true;
-  if (STATE.filter === "flood") return c.severity === "flood" || c.severity === "severe";
-  if (STATE.filter === "attention") return c.severity === "attention";
-  if (STATE.filter === "live") return Boolean(c.has_live);
+  const sev = getDisplaySeverity(c);
+  if (STATE.filter === "flood") return sev === "flood" || sev === "severe";
+  if (STATE.filter === "forecast") {
+    return c.forecast_severity === "flood" || c.forecast_severity === "severe";
+  }
+  if (STATE.filter === "attention") return sev === "attention";
+  if (STATE.filter === "live") {
+    return STATE.forecastDayOffset > 0 ? sev !== "offline" : Boolean(c.has_live);
+  }
   return true;
 }
 
@@ -581,10 +711,16 @@ function renderOverviewLayers() {
   }
 
   for (const c of STATE.overview.catchments) {
-    if (!c.has_live || !matchesActiveFilter(c)) continue;
-    const isFlood = c.severity === "flood" || c.severity === "severe";
-    const isAttn = c.severity === "attention";
-    const col = SEVERITY_STYLE[c.severity] || SEVERITY_STYLE.normal;
+    if (!matchesActiveFilter(c)) continue;
+    const sev = getDisplaySeverity(c);
+    const showMarker =
+      STATE.forecastDayOffset > 0
+        ? sev !== "offline"
+        : Boolean(c.has_live) || STATE.filter === "forecast";
+    if (!showMarker) continue;
+    const isFlood = sev === "flood" || sev === "severe";
+    const isAttn = sev === "attention";
+    const col = SEVERITY_STYLE[sev] || SEVERITY_STYLE.normal;
 
     const marker = L.circleMarker([c.gauge_lat, c.gauge_lon], {
       radius: isFlood ? 7 : isAttn ? 5 : 3.5,
@@ -603,7 +739,7 @@ function renderOverviewLayers() {
 
 function styleOverviewFeature(gid) {
   const c = STATE.catchmentsById.get(gid);
-  const sev = c?.severity || "offline";
+  const sev = getDisplaySeverity(c);
   const isSelected = gid === STATE.selectedId;
   const area = c?.area_km2 || 0;
   // Scale down fill opacity on large downstream basins so nested sub-basins stay crisp
@@ -633,6 +769,17 @@ function refreshOverviewLayerStyles() {
 function buildTooltipHtml(c) {
   const river = c.rio_nome ? `${escapeHtml(c.rio_nome)} · ` : "";
   const loc = c.municipio_nome ? `${escapeHtml(c.municipio_nome)}/${escapeHtml(c.uf)}` : c.gauge_region;
+  const off = STATE.forecastDayOffset;
+  if (off > 0) {
+    const dates = STATE.overview?.forecast_dates || [];
+    const fcDate = dates[off - 1] ? fmtShortDay(dates[off - 1]) : `+${off}d`;
+    const sev = getDisplaySeverity(c);
+    return `
+      <strong>${escapeHtml(c.gauge_name)}</strong> (${c.gauge_id})<br>
+      <span>${river}${loc}</span><br>
+      <span>${escapeHtml(t("map.forecastTooltip", { date: fcDate, n: off }))} · ${escapeHtml(severityLabel(sev))}</span>
+    `;
+  }
   const qStr = c.vazao_m3s != null ? `Q = ${fmtNum(c.vazao_m3s, 1)} m³/s` : t("map.noDischarge");
   const cotaStr = c.cota_m != null ? t("map.cotaLabel", { m: fmtNum(c.cota_m, 2) }) : "";
   return `
@@ -649,9 +796,19 @@ function renderBasinList() {
   const q = STATE.searchQuery;
 
   const filtered = STATE.overview.catchments.filter((c) => {
-    if (STATE.filter === "flood" && c.severity !== "flood" && c.severity !== "severe") return false;
-    if (STATE.filter === "attention" && c.severity !== "attention") return false;
-    if (STATE.filter === "live" && !c.has_live) return false;
+    const sev = getDisplaySeverity(c);
+    if (STATE.filter === "flood" && sev !== "flood" && sev !== "severe") return false;
+    if (
+      STATE.filter === "forecast" &&
+      c.forecast_severity !== "flood" &&
+      c.forecast_severity !== "severe"
+    ) {
+      return false;
+    }
+    if (STATE.filter === "attention" && sev !== "attention") return false;
+    if (STATE.filter === "live" && (STATE.forecastDayOffset > 0 ? sev === "offline" : !c.has_live)) {
+      return false;
+    }
     if (q) {
       const hay = `${c.gauge_id} ${c.gauge_name} ${c.rio_nome} ${c.municipio_nome} ${c.uf} ${c.gauge_region}`.toLowerCase();
       if (!hay.includes(q)) return false;
@@ -687,7 +844,9 @@ function renderBasinList() {
         ? `Q ${fmtNum(c.vazao_m3s, 1)} m³/s${c.cota_m != null ? ` · ${fmtNum(c.cota_m, 2)}m` : ""}`
         : t("sidebar.qMedianPrefix", { q: c.q50 != null ? fmtNum(c.q50, 1) : "—" });
 
+    const dispSev = getDisplaySeverity(c);
     const showFcAlert =
+      STATE.forecastDayOffset === 0 &&
       (c.forecast_severity === "flood" || c.forecast_severity === "severe") &&
       c.severity !== "flood" &&
       c.severity !== "severe";
@@ -698,7 +857,7 @@ function renderBasinList() {
     btn.innerHTML = `
       <div class="basin-item-top">
         <span class="basin-name">${escapeHtml(c.gauge_name)}</span>
-        <span class="severity-badge severity-${c.severity}">${escapeHtml(severityLabel(c.severity))}</span>
+        <span class="severity-badge severity-${dispSev}">${escapeHtml(severityLabel(dispSev))}</span>
       </div>
       <div class="basin-loc">${escapeHtml(locStr)}</div>
       <div class="basin-item-stats">
@@ -733,6 +892,7 @@ function updateSelectedBasinStaticLabels(detail) {
 }
 
 async function selectBasin(gaugeId, { initialLevel = null, pushHistory = true } = {}) {
+  stopForecastPlayback();
   const nextId = String(gaugeId);
   const changed = nextId !== STATE.selectedId;
   STATE.selectedId = nextId;
@@ -803,6 +963,8 @@ function renderEmptyInspectorState() {
   document.getElementById("transect-meta").textContent = t("cs.dragHint");
   document.getElementById("hydrograph-subtitle").textContent = t("hydro.subtitleDefault");
 
+  const peakBadge = document.getElementById("forecast-peak-badge");
+  if (peakBadge) peakBadge.hidden = true;
   const sevBadge = document.getElementById("severity-badge");
   sevBadge.className = "severity-badge severity-offline";
   sevBadge.textContent = "—";
@@ -1148,6 +1310,9 @@ function updateDynamicFloodVisuals({ syncUrl = false } = {}) {
   if (fcPeakWl != null && !isAtForecastPeak) {
     fcBtn.hidden = false;
     fcBtn.textContent = t("sim.previewPeak", { m: fmtNum(fcPeakWl, 1) });
+    fcBtn.title = fc.peak_date
+      ? t("hydro.peakTitle", { q: fmtNum(fc.peak_q_m3s, 1), date: fmtShortDay(fc.peak_date) })
+      : "";
     fcBtn.classList.toggle(
       "is-alert",
       fc.peak_severity === "flood" || fc.peak_severity === "severe"
@@ -1502,6 +1667,20 @@ function finalizeWaterSeg(seg, yWater, polys, topLines) {
   topLines.push([xStart, xEnd, yWater]);
 }
 
+function daysUntilDateBrt(isoDate) {
+  if (!isoDate) return null;
+  const todayBrt = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Sao_Paulo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+  const t0 = Date.parse(`${todayBrt}T12:00:00Z`);
+  const t1 = Date.parse(`${String(isoDate).slice(0, 10)}T12:00:00Z`);
+  if (Number.isNaN(t0) || Number.isNaN(t1)) return null;
+  return Math.round((t1 - t0) / 86400000);
+}
+
 // --- Live 48h Hydrograph & CAMELS-BR Baselines ---
 function renderHydrographAndBaselines(detail) {
   const meta = detail.meta;
@@ -1516,6 +1695,31 @@ function renderHydrographAndBaselines(detail) {
   badge.textContent = live
     ? `${severityLabel(sev)} · ${window.I18N.tReturnPeriod(live.return_period_label)}`
     : t("severity.offline");
+
+  const peakBadge = document.getElementById("forecast-peak-badge");
+  if (peakBadge) {
+    if (forecast?.peak_date) {
+      const daysAhead = daysUntilDateBrt(forecast.peak_date);
+      const shortDate = fmtShortDay(forecast.peak_date);
+      peakBadge.textContent =
+        daysAhead != null && daysAhead <= 0
+          ? t("hydro.peakToday", { date: shortDate })
+          : daysAhead === 1
+          ? t("hydro.peakTomorrow", { date: shortDate })
+          : t("hydro.peakInDays", { n: Math.max(2, daysAhead ?? 2), date: shortDate });
+      peakBadge.title = t("hydro.peakTitle", {
+        q: fmtNum(forecast.peak_q_m3s, 1),
+        date: shortDate,
+      });
+      peakBadge.classList.toggle(
+        "is-alert",
+        forecast.peak_severity === "flood" || forecast.peak_severity === "severe"
+      );
+      peakBadge.hidden = false;
+    } else {
+      peakBadge.hidden = true;
+    }
+  }
 
   updateHydrographSubtitle(live, forecast);
 
