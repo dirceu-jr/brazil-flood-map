@@ -36,6 +36,7 @@ const TRANSLATIONS = {
     "sidebar.countMany": "{n} bacias",
     "sidebar.bfShort": "{pct}% calha",
     "sidebar.qMedianPrefix": "Mediana {q} m³/s",
+    "sidebar.forecastFlood": "↗ Cheia 7d",
 
     "severity.severe": "Cheia Severa",
     "severity.flood": "Inundação",
@@ -99,8 +100,10 @@ const TRANSLATIONS = {
     "sim.label": "Nível acima do leito:",
     "sim.sliderAria": "Simular nível d'água em metros acima do canal do rio",
     "sim.resetLive": "Voltar ao valor ao vivo",
+    "sim.previewPeak": "Pico 7d (~{m} m)",
     "sim.modeLive": "ANA ao Vivo",
     "sim.modeSim": "Simulado",
+    "sim.modeForecast": "Previsão 7d",
     "sim.modeBaseline": "Referência",
     "sim.floodedArea": "Área Inundada",
     "sim.pctOfBasin": "{pct}% da bacia",
@@ -123,9 +126,13 @@ const TRANSLATIONS = {
     "hydro.emptyPrompt": "Selecione uma bacia para ver a série telemétrica ANA (48h) e os limiares históricos",
     "hydro.subtitleLive": "Última leitura ANA: {ts} ({rel}) · {n} amostras em 48h",
     "hydro.subtitleOffline": "Estação sem transmissão telemétrica ativa; exibindo estatísticas históricas",
+    "hydro.subtitleOfflineForecast": "Previsão modelada (7d) · sem estação telemétrica ativa",
     "hydro.noLiveSeries": "Sem leituras telemétricas nas últimas 48h para a estação {id}. Use o controle acima para simular a cheia.",
     "hydro.yDischarge": "Vazão (m³/s) + Barras de chuva",
+    "hydro.yDischargeForecast": "Vazão (m³/s) · 48h ANA + Previsão 7d",
+    "hydro.yForecastOnly": "Vazão prevista (m³/s) · 7 dias",
     "hydro.yStage": "Cota (m) + Barras de chuva",
+    "hydro.nowTick": "Agora",
     "hydro.bankfullQ": "Calha cheia {q} m³/s",
     "hydro.contextTitle": "Histórico de Vazões",
     "hydro.years": "{min}–{max} ({n} anos)",
@@ -136,6 +143,11 @@ const TRANSLATIONS = {
     "hydro.tipDischarge": "Vazão",
     "hydro.tipStage": "Cota",
     "hydro.tipRain": "Chuva (1h)",
+    "hydro.tipForecastHead": "Previsão · {date}",
+    "hydro.tipExpected": "Esperada",
+    "hydro.tipRange": "Faixa",
+    "hydro.tipAnchored": "Ajustada à ANA",
+    "hydro.tipModeled": "Modelada",
 
     "facts.code": "Código ANA",
     "facts.codeLinkTitle": "Abrir estação {id} no portal HidroWeb da ANA (nova aba)",
@@ -158,6 +170,8 @@ const TRANSLATIONS = {
     "info.handDesc": "Relevo derivado de tiles AWS Terrarium (~30 m) processado com drenagem D8 e algoritmo HAND (Height Above Nearest Drainage) para estimar a mancha de inundação e o perfil do vale (A–A′).",
     "info.popTitle": "População Estimada em Risco (WorldPop 2025)",
     "info.popDesc": "Grade populacional restrita de 1 km combinada com a elevação HAND para estimar moradores potencialmente expostos no nível observado ou simulado.",
+    "info.forecastTitle": "Previsão Hidrológica de 7 Dias (Open-Meteo / GloFAS v4)",
+    "info.forecastDesc": "Previsão diária por conjunto (faixa mínima–máxima) em grade de ~5 km atualizada diariamente. Quando há telemetria ANA ativa, a curva é ancorada à vazão observada mais recente. Dados sob licença CC BY 4.0.",
     "info.disclaimer": "Aviso: esta é uma estimativa topográfica e hidrológica informativa. Não substitui alertas oficiais da Defesa Civil, CEMADEN, ANA ou Serviço Geológico do Brasil (SGB).",
   },
 
@@ -194,6 +208,7 @@ const TRANSLATIONS = {
     "sidebar.countMany": "{n} catchments",
     "sidebar.bfShort": "{pct}% bf",
     "sidebar.qMedianPrefix": "Median {q} m³/s",
+    "sidebar.forecastFlood": "↗ 7d Flood",
 
     "severity.severe": "Severe Flood",
     "severity.flood": "Flooding",
@@ -257,8 +272,10 @@ const TRANSLATIONS = {
     "sim.label": "Height above riverbed:",
     "sim.sliderAria": "Simulate flood water level in meters above river channel",
     "sim.resetLive": "Reset to Live",
+    "sim.previewPeak": "7d Peak (~{m} m)",
     "sim.modeLive": "Live ANA",
     "sim.modeSim": "Simulated",
+    "sim.modeForecast": "7d Forecast",
     "sim.modeBaseline": "Baseline",
     "sim.floodedArea": "Flooded Area",
     "sim.pctOfBasin": "{pct}% of basin",
@@ -281,9 +298,13 @@ const TRANSLATIONS = {
     "hydro.emptyPrompt": "Select a basin to view 48h ANA telemetry and historical thresholds",
     "hydro.subtitleLive": "Latest ANA reading: {ts} ({rel}) · {n} samples in 48h",
     "hydro.subtitleOffline": "Station has no active ANA telemetric feed; showing historical statistics",
+    "hydro.subtitleOfflineForecast": "7-day modeled forecast · no active live gauge",
     "hydro.noLiveSeries": "No live 48h telemetric readings for station {id}. Use the slider above to simulate flood depth.",
     "hydro.yDischarge": "Discharge (m³/s) + Rain bars",
+    "hydro.yDischargeForecast": "Discharge (m³/s) · 48h ANA + 7d Forecast",
+    "hydro.yForecastOnly": "Forecast discharge (m³/s) · 7 days",
     "hydro.yStage": "Stage (m) + Rain bars",
+    "hydro.nowTick": "Now",
     "hydro.bankfullQ": "Bankfull {q} m³/s",
     "hydro.contextTitle": "Historical Flow Reference",
     "hydro.years": "{min}–{max} ({n} yrs)",
@@ -294,6 +315,11 @@ const TRANSLATIONS = {
     "hydro.tipDischarge": "Discharge",
     "hydro.tipStage": "Stage",
     "hydro.tipRain": "Rain (1h)",
+    "hydro.tipForecastHead": "Forecast · {date}",
+    "hydro.tipExpected": "Expected",
+    "hydro.tipRange": "Range",
+    "hydro.tipAnchored": "ANA-anchored",
+    "hydro.tipModeled": "Modeled",
 
     "facts.code": "ANA Code",
     "facts.codeLinkTitle": "Open station {id} on ANA HidroWeb portal (opens in new tab)",
@@ -316,6 +342,8 @@ const TRANSLATIONS = {
     "info.handDesc": "Terrain elevation from AWS Terrarium (~30 m) processed with D8 flow routing and HAND (Height Above Nearest Drainage) to map flooded extent and the A–A′ valley cross-section.",
     "info.popTitle": "Estimated Population at Risk (WorldPop 2025)",
     "info.popDesc": "1 km constrained population grid combined with the HAND elevation surface to estimate residents potentially exposed at observed or simulated water levels.",
+    "info.forecastTitle": "7-Day Hydrological Forecast (Open-Meteo / GloFAS v4)",
+    "info.forecastDesc": "Daily ensemble river discharge forecast (min–max spread) on a ~5 km grid updated daily. When live ANA telemetry is available, the curve is anchored to the latest observed discharge. Data licensed under CC BY 4.0.",
     "info.disclaimer": "Disclaimer: this is an informational topographic and hydrological estimate. It does not replace official warnings from Defesa Civil, CEMADEN, ANA, or the Geological Survey of Brazil (SGB).",
   },
 };
@@ -427,6 +455,20 @@ const I18N = {
     const { day, month, hour, minute } = this._brtParts(dt);
     const datePart = this.lang === "pt-BR" ? `${day} ${month}` : `${month} ${day}`;
     return `${datePart} ${hour}:${minute}`;
+  },
+
+  fmtShortDay(isoDate) {
+    if (!isoDate) return "";
+    const dt = new Date(`${String(isoDate).slice(0, 10)}T12:00:00Z`);
+    if (Number.isNaN(dt.getTime())) return String(isoDate);
+    const parts = new Intl.DateTimeFormat(this.lang, {
+      timeZone: "UTC",
+      day: "2-digit",
+      month: "short",
+    }).formatToParts(dt);
+    const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+    const month = (map.month || "").replace(/\.$/, "");
+    return this.lang === "pt-BR" ? `${map.day} ${month}` : `${month} ${map.day}`;
   },
 
   fmtFullDateTime(raw) {

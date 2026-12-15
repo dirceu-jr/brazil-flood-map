@@ -21,10 +21,11 @@
       "bucket_name": "brazil-flood-map-data"
     }
   ],
-  // Automated ANA HidroWebService telemetry refresh (every 30 minutes)
+  // Automated ANA telemetry (every 30 min) + Open-Meteo GloFAS 7-day forecasts (daily 09:00 UTC)
   "triggers": {
     "crons": [
-      "*/30 * * * *"
+      "*/30 * * * *",
+      "0 9 * * *"
     ]
   },
   // Non-secret runtime config; configure ANA_IDENTIFICADOR and ANA_SENHA via `wrangler secret put`

@@ -5,7 +5,9 @@ Interactive flood monitoring and inundation mapping web application for Brazil, 
 ## Features
 
 - **Nationwide Catchment Overview (897 Basins):** Browse, search (by river, municipality, state/UF, or ANA station code), and filter CAMELS-BR catchments by live flood severity (`Severe`, `Flood`, `Attention`, `Normal`, `Offline`).
-- **Automated ANA Telemetry via Cron Trigger:** A scheduled Worker (`*/30 * * * *`) authenticates automatically with ANA OAuth using Worker Secrets, polls active telemetric gauges (`HidroinfoanaSerieTelemetricaAdotada/v2`), classifies flood severity, and persists the latest snapshot to **Cloudflare R2** (`live/snapshot.json`). Manual UI refresh/token controls have been removed so credentials never touch the browser.
+- **Automated ANA Telemetry & 7-Day GloFAS Forecasts via Cron Triggers:**
+  - `*/30 * * * *`: Authenticates with ANA OAuth using Worker Secrets, polls active telemetric gauges (`HidroinfoanaSerieTelemetricaAdotada/v2`), and writes `live/snapshot.json` + `live/overview.json` to **Cloudflare R2**.
+  - `0 9 * * *`: Fetches daily 7-day ensemble river discharge forecasts for all 897 catchments from **Open-Meteo Flood API (GloFAS v4)** in ~18 batched requests, persists `live/forecasts.json` to R2, and anchors forecasts to live ANA discharge when available.
 - **Edge Static Assets (`public/`):** Frontend files (`index.html`, `style.css`, `script.js`, `i18n.js`) and baseline CAMELS-BR GeoJSON/metadata are served directly from Cloudflare's edge CDN with zero Worker invocations.
 - **Zero-Dependency Python Worker & Precomputed R2 HAND Grids:** All 897 catchments' 30 m DEM / HAND grids are precomputed offline (`scripts/precompute_hand.py` + `scripts/hand_engine.py`) and served directly from **Cloudflare R2** (`cache/hand/{gauge_id}_v2.json`) with exact **WorldPop 2025 × HAND** population curves — keeping the deployed Worker pure Python stdlib (< 50 KB) with near-instant cold starts and full Free-tier compatibility.
 - **Interactive Valley Cross-Section (A–A′) & Stage Simulator:** Drag endpoints **A** and **A′** on the Leaflet map to slice terrain and water depth across any valley, drag the HAND water-level slider to simulate inundation extent (`km²`, `%`, and estimated **WorldPop 2025** population at risk), and share direct links (`?basin=...&level=...&filter=...`).
@@ -20,8 +22,9 @@ brazil-flood-map/
 ├── pyproject.toml              # Python Worker config (stdlib-only runtime; workers-py dev CLI)
 ├── .dev.vars.example           # Local Worker secret template (ANA_IDENTIFICADOR, ANA_SENHA)
 ├── src/
-│   ├── entry.py                # WorkerEntrypoint: HTTP API (`fetch`) + ANA Cron Trigger (`scheduled`)
-│   └── ana_client.py           # Async ANA OAuth + batch telemetry polling & flood classification
+│   ├── entry.py                # WorkerEntrypoint: HTTP API (`fetch`) + ANA & GloFAS Crons (`scheduled`)
+│   ├── ana_client.py           # Async ANA OAuth + batch telemetry polling & flood classification
+│   └── forecast_client.py      # Async Open-Meteo GloFAS v4 7-day forecast polling & ANA anchoring
 ├── public/                     # Cloudflare Workers Static Assets (served from edge)
 │   ├── _headers                # Edge Cache-Control headers for static GeoJSON & icons
 │   ├── index.html
@@ -67,10 +70,14 @@ uv run pywrangler dev --test-scheduled
 
 Open [http://localhost:8787](http://localhost:8787) in your browser.
 
-To trigger the ANA Cron job locally while `pywrangler dev --test-scheduled` is running:
+To trigger the Cron jobs locally while `pywrangler dev --test-scheduled` is running:
 
 ```bash
+# ANA live telemetry refresh (every 30 min)
 curl "http://localhost:8787/cdn-cgi/local/scheduled?cron=*/30+*+*+*+*"
+
+# Open-Meteo GloFAS 7-day forecast refresh (daily 09:00 UTC)
+curl "http://localhost:8787/cdn-cgi/local/scheduled?cron=0+9+*+*+*"
 ```
 
 ### 3. Provision R2 Bucket, Secrets & Deploy
@@ -150,4 +157,5 @@ uv run pywrangler deploy
 - **ANA HidroWebService:** Agência Nacional de Águas e Saneamento Básico ([Swagger API](https://www.ana.gov.br/hidrowebservice/swagger-ui/index.html#/))
 - **Elevation Data:** [Mapzen / AWS Open Data Terrarium Elevation Tiles](https://registry.opendata.aws/terrain-tiles/)
 - **Population Data:** [WorldPop Global 2015–2030 (R2025A, Brazil 2025 1 km Constrained)](https://www.worldpop.org/)
+- **7-Day River Forecasts:** [Open-Meteo Flood API](https://open-meteo.com/en/docs/flood-api) / Copernicus [GloFAS v4](https://global-flood.emergency.copernicus.eu/) (CC BY 4.0; non-commercial free API tier)
 - **Project Notes:** [INITIAL-PROMPT.md](INITIAL-PROMPT.md) · [FUTURE-WORK.md](FUTURE-WORK.md)

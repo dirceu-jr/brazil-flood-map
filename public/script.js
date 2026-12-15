@@ -4,6 +4,7 @@ const t = (key, vars) => window.I18N.t(key, vars);
 const fmtNum = (val, dec = 1) => window.I18N.fmtNum(val, dec);
 const fmtDate = (iso, opts) => window.I18N.fmtDate(iso, opts);
 const fmtAxisTick = (iso) => window.I18N.fmtAxisTick(iso);
+const fmtShortDay = (isoDate) => window.I18N.fmtShortDay(isoDate);
 const fmtFullDateTime = (iso) => window.I18N.fmtFullDateTime(iso);
 const fmtRelative = (iso) => window.I18N.fmtRelative(iso);
 
@@ -324,6 +325,17 @@ function bindUI() {
     updateDynamicFloodVisuals({ syncUrl: true });
   });
 
+  document.getElementById("btn-preview-forecast").addEventListener("click", () => {
+    const fc = STATE.detail?.forecast;
+    if (!fc || fc.peak_hand_m == null) return;
+    const peakWl = Number(fc.peak_hand_m);
+    const curMax = Number(slider.max) || 18;
+    if (peakWl > curMax) slider.max = String(Math.min(35, Math.ceil(peakWl + 2)));
+    STATE.waterLevelM = Math.min(Number(slider.max), peakWl);
+    slider.value = String(STATE.waterLevelM);
+    updateDynamicFloodVisuals({ syncUrl: true });
+  });
+
   // Full relief vs valley zoom toggle
   document.getElementById("btn-zoom-relief").addEventListener("click", (e) => {
     STATE.fullRelief = !STATE.fullRelief;
@@ -402,10 +414,13 @@ function updateSnapshotFreshness() {
   }
 }
 
-function updateHydrographSubtitle(live) {
+function updateHydrographSubtitle(live, forecast = null) {
   const el = document.getElementById("hydrograph-subtitle");
   if (!live || !live.timestamp) {
-    el.textContent = t("hydro.subtitleOffline");
+    el.textContent =
+      forecast && Array.isArray(forecast.days) && forecast.days.length >= 2
+        ? t("hydro.subtitleOfflineForecast")
+        : t("hydro.subtitleOffline");
     el.removeAttribute("title");
     return;
   }
@@ -455,6 +470,7 @@ async function refreshOverviewBackground() {
         if (freshDetail.gauge_id === STATE.selectedId) {
           STATE.detail.live = freshDetail.live;
           STATE.detail.station_info = freshDetail.station_info;
+          STATE.detail.forecast = freshDetail.forecast;
           const bankfull = STATE.detail.meta.bankfull_depth_m || 2.5;
           const nextLiveWl =
             freshDetail.live?.hand_water_level_m ?? Number((bankfull * 0.45).toFixed(2));
@@ -671,6 +687,14 @@ function renderBasinList() {
         ? `Q ${fmtNum(c.vazao_m3s, 1)} m³/s${c.cota_m != null ? ` · ${fmtNum(c.cota_m, 2)}m` : ""}`
         : t("sidebar.qMedianPrefix", { q: c.q50 != null ? fmtNum(c.q50, 1) : "—" });
 
+    const showFcAlert =
+      (c.forecast_severity === "flood" || c.forecast_severity === "severe") &&
+      c.severity !== "flood" &&
+      c.severity !== "severe";
+    const rightStatHtml = showFcAlert
+      ? `<span class="forecast-pill-mini">${escapeHtml(t("sidebar.forecastFlood"))}</span>`
+      : `<span class="mono">${escapeHtml(rightStat)}</span>`;
+
     btn.innerHTML = `
       <div class="basin-item-top">
         <span class="basin-name">${escapeHtml(c.gauge_name)}</span>
@@ -679,7 +703,7 @@ function renderBasinList() {
       <div class="basin-loc">${escapeHtml(locStr)}</div>
       <div class="basin-item-stats">
         <span class="mono">${escapeHtml(leftStat)}</span>
-        <span class="mono">${escapeHtml(rightStat)}</span>
+        ${rightStatHtml}
       </div>
     `;
     btn.addEventListener("click", () => selectBasin(c.gauge_id));
@@ -774,6 +798,7 @@ function renderEmptyInspectorState() {
   const badge = document.getElementById("stage-mode-badge");
   badge.textContent = t("sim.modeBaseline");
   badge.className = "mode-pill mode-live";
+  document.getElementById("btn-preview-forecast").hidden = true;
   document.getElementById("btn-reset-live").hidden = true;
   document.getElementById("transect-meta").textContent = t("cs.dragHint");
   document.getElementById("hydrograph-subtitle").textContent = t("hydro.subtitleDefault");
@@ -1104,11 +1129,32 @@ function updateDynamicFloodVisuals({ syncUrl = false } = {}) {
   const wl = STATE.waterLevelM;
   const isSimulated = Math.abs(wl - STATE.liveWaterLevelM) > 0.04;
 
+  const fc = STATE.detail.forecast;
+  const fcPeakWl = fc?.peak_hand_m != null ? Number(fc.peak_hand_m) : null;
+  const isAtForecastPeak = fcPeakWl != null && Math.abs(wl - fcPeakWl) <= 0.04;
+
   document.getElementById("stage-readout").textContent = `${fmtNum(wl, 2)} m`;
   const badge = document.getElementById("stage-mode-badge");
-  badge.textContent = isSimulated ? t("sim.modeSim") : live ? t("sim.modeLive") : t("sim.modeBaseline");
-  badge.className = `mode-pill ${isSimulated ? "mode-sim" : "mode-live"}`;
+  if (isSimulated && isAtForecastPeak) {
+    badge.textContent = t("sim.modeForecast");
+    badge.className = "mode-pill mode-forecast";
+  } else {
+    badge.textContent = isSimulated ? t("sim.modeSim") : live ? t("sim.modeLive") : t("sim.modeBaseline");
+    badge.className = `mode-pill ${isSimulated ? "mode-sim" : "mode-live"}`;
+  }
   document.getElementById("btn-reset-live").hidden = !isSimulated;
+
+  const fcBtn = document.getElementById("btn-preview-forecast");
+  if (fcPeakWl != null && !isAtForecastPeak) {
+    fcBtn.hidden = false;
+    fcBtn.textContent = t("sim.previewPeak", { m: fmtNum(fcPeakWl, 1) });
+    fcBtn.classList.toggle(
+      "is-alert",
+      fc.peak_severity === "flood" || fc.peak_severity === "severe"
+    );
+  } else {
+    fcBtn.hidden = true;
+  }
 
   document.getElementById("metric-flood-area").textContent = `${fmtNum(stats.areaKm2, 1)} km²`;
   document.getElementById("metric-flood-pct").textContent = t("sim.pctOfBasin", {
@@ -1461,6 +1507,7 @@ function renderHydrographAndBaselines(detail) {
   const meta = detail.meta;
   const info = detail.station_info || {};
   const live = detail.live;
+  const forecast = detail.forecast || null;
   const stats = meta.stats || {};
 
   const sev = live?.severity || "offline";
@@ -1470,20 +1517,34 @@ function renderHydrographAndBaselines(detail) {
     ? `${severityLabel(sev)} · ${window.I18N.tReturnPeriod(live.return_period_label)}`
     : t("severity.offline");
 
-  updateHydrographSubtitle(live);
+  updateHydrographSubtitle(live, forecast);
 
   const svg = document.getElementById("hydrograph-svg");
   const hyEmpty = document.getElementById("hydrograph-empty");
   const series = (live?.series || []).filter((p) => p.vazao_m3s != null || p.cota_m != null);
+  const fcDays = Array.isArray(forecast?.days) && forecast.days.length >= 2 ? forecast.days : null;
+  const hasObs = series.length >= 2;
+  const useQ = hasObs ? series.some((p) => p.vazao_m3s != null) : Boolean(fcDays);
+  const showForecast = Boolean(fcDays && useQ);
 
-  if (series.length >= 2) {
+  if (hasObs || showForecast) {
     hyEmpty.hidden = true;
-    const useQ = series.some((p) => p.vazao_m3s != null);
-    const vals = series.map((p) => (useQ ? p.vazao_m3s : p.cota_m)).filter((v) => v != null);
-    const rains = series.map((p) => p.chuva_mm || 0);
-    const maxV = Math.max(...vals, useQ && stats.q_bankfull ? stats.q_bankfull * 1.15 : 1) * 1.08;
-    const minV = Math.min(...vals) * 0.85;
+    const obsVals = hasObs
+      ? series.map((p) => (useQ ? p.vazao_m3s : p.cota_m)).filter((v) => v != null)
+      : [];
+    const fcQVals = showForecast ? fcDays.map((d) => d.q).filter((v) => v != null) : [];
+    const fcLoVals = showForecast ? fcDays.map((d) => d.lo).filter((v) => v != null) : [];
+    const fcHiVals = showForecast ? fcDays.map((d) => d.hi).filter((v) => v != null) : [];
+    const coreMax = Math.max(
+      ...obsVals,
+      ...fcQVals,
+      useQ && stats.q_bankfull ? stats.q_bankfull * 1.15 : 1
+    );
+    const cappedHi = fcHiVals.length ? Math.min(Math.max(...fcHiVals), coreMax * 1.55) : 0;
+    const maxV = Math.max(coreMax, cappedHi, 1) * 1.08;
+    const minV = Math.max(0, Math.min(...obsVals, ...fcQVals, ...fcLoVals) * 0.85);
     const vSpan = Math.max(0.5, maxV - minV);
+    const rains = hasObs ? series.map((p) => p.chuva_mm || 0) : [];
     const maxRain = Math.max(5, ...rains);
 
     const maxLbl = fmtNum(maxV, 0);
@@ -1500,32 +1561,120 @@ function renderHydrographAndBaselines(detail) {
     const pw = W - pL - pR;
     const ph = H - pT - pB;
 
-    const sx = (i) => pL + (i / (series.length - 1)) * pw;
-    const sy = (v) => pT + ph - ((v - minV) / vSpan) * ph;
+    const sy = (v) =>
+      Math.max(pT, Math.min(pT + ph, pT + ph - ((v - minV) / vSpan) * ph));
 
-    const barW = Math.max(3, pw / series.length - 2);
-    const rainBars = series
-      .map((p, i) => {
-        const r = p.chuva_mm || 0;
-        if (r <= 0) return "";
-        const bh = (r / maxRain) * (ph * 0.45);
-        return `<rect x="${(sx(i) - barW / 2).toFixed(1)}" y="${(pT + ph - bh).toFixed(1)}" width="${barW.toFixed(
-          1
-        )}" height="${bh.toFixed(1)}" rx="1.5" fill="rgba(59, 120, 246, 0.28)" />`;
-      })
-      .join("");
+    const splitX = hasObs && showForecast ? pL + pw * 0.46 : W - pR;
+    const obsW = hasObs ? splitX - pL : 0;
+    const fcStartX = hasObs ? splitX : pL;
+    const fcW = showForecast ? W - pR - fcStartX : 0;
 
-    const pts = series
-      .map((p, i) => {
+    let rainBars = "";
+    let areaD = "";
+    let lineD = "";
+    let obsNowDot = "";
+    const samples = [];
+
+    if (hasObs) {
+      const sxObs = (i) => pL + (i / (series.length - 1)) * obsW;
+      const barW = Math.max(2.5, obsW / series.length - 1.6);
+      rainBars = series
+        .map((p, i) => {
+          const r = p.chuva_mm || 0;
+          if (r <= 0) return "";
+          const bh = (r / maxRain) * (ph * 0.45);
+          return `<rect x="${(sxObs(i) - barW / 2).toFixed(1)}" y="${(pT + ph - bh).toFixed(1)}" width="${barW.toFixed(
+            1
+          )}" height="${bh.toFixed(1)}" rx="1.5" fill="rgba(59, 120, 246, 0.28)" />`;
+        })
+        .join("");
+
+      const pts = [];
+      for (let i = 0; i < series.length; i++) {
+        const p = series[i];
         const v = useQ ? p.vazao_m3s : p.cota_m;
-        return v == null ? null : [sx(i), sy(v)];
-      })
-      .filter(Boolean);
+        const x = sxObs(i);
+        const y = v != null ? sy(v) : pT + ph * 0.5;
+        if (v != null) pts.push([x, y]);
+        samples.push({
+          kind: "obs",
+          x,
+          y,
+          hasVal: v != null,
+          ts: p.ts,
+          vazao_m3s: p.vazao_m3s,
+          cota_m: p.cota_m,
+          chuva_mm: p.chuva_mm || 0,
+        });
+      }
 
-    const lineD = pts.map(([x, y], i) => `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
-    const areaD = `${lineD} L${pts[pts.length - 1][0].toFixed(1)},${(pT + ph).toFixed(1)} L${pts[0][0].toFixed(
-      1
-    )},${(pT + ph).toFixed(1)} Z`;
+      if (pts.length >= 2) {
+        lineD = pts.map(([x, y], i) => `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+        areaD = `${lineD} L${pts[pts.length - 1][0].toFixed(1)},${(pT + ph).toFixed(1)} L${pts[0][0].toFixed(
+          1
+        )},${(pT + ph).toFixed(1)} Z`;
+        obsNowDot = `<circle cx="${pts[pts.length - 1][0].toFixed(1)}" cy="${pts[pts.length - 1][1].toFixed(
+          1
+        )}" r="3.8" fill="#d93b30" stroke="#ffffff" stroke-width="1.5" />`;
+      }
+    }
+
+    let fcBandPath = "";
+    let fcLinePath = "";
+    let nowDivider = "";
+    if (showForecast) {
+      // When combined with live ANA, stitch forecast cleanly from the last observed point at splitX
+      const fcPlotDays = hasObs ? fcDays.slice(1) : fcDays;
+      const denom = hasObs ? Math.max(1, fcPlotDays.length) : Math.max(1, fcPlotDays.length - 1);
+      const sxFc = (j) => fcStartX + ((hasObs ? j + 1 : j) / denom) * fcW;
+
+      const fcUpper = [];
+      const fcLower = [];
+      const fcMain = [];
+
+      if (hasObs && obsVals.length) {
+        const yNow = sy(obsVals[obsVals.length - 1]);
+        fcUpper.push([splitX, yNow]);
+        fcLower.push([splitX, yNow]);
+        fcMain.push([splitX, yNow]);
+        nowDivider = `<line x1="${splitX.toFixed(1)}" y1="${pT}" x2="${splitX.toFixed(1)}" y2="${(
+          pT + ph
+        ).toFixed(1)}" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3 3" />`;
+      }
+
+      for (let j = 0; j < fcPlotDays.length; j++) {
+        const d = fcPlotDays[j];
+        const x = sxFc(j);
+        const yQ = sy(d.q);
+        const yHi = sy(d.hi);
+        const yLo = sy(d.lo);
+        fcMain.push([x, yQ]);
+        fcUpper.push([x, yHi]);
+        fcLower.push([x, yLo]);
+        samples.push({
+          kind: "fc",
+          x,
+          y: yQ,
+          hasVal: true,
+          date: d.d,
+          q: d.q,
+          lo: d.lo,
+          hi: d.hi,
+          anchored: Boolean(forecast.anchored),
+        });
+      }
+
+      if (fcMain.length >= 2) {
+        fcLinePath = fcMain.map(([x, y], i) => `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+        const topStr = fcUpper.map(([x, y], i) => `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+        const botStr = fcLower
+          .slice()
+          .reverse()
+          .map(([x, y]) => `L${x.toFixed(1)},${y.toFixed(1)}`)
+          .join(" ");
+        fcBandPath = `${topStr} ${botStr} Z`;
+      }
+    }
 
     const bfLine =
       useQ && stats.q_bankfull && stats.q_bankfull <= maxV && stats.q_bankfull >= minV
@@ -1539,46 +1688,63 @@ function renderHydrographAndBaselines(detail) {
            )}</text>`
         : "";
 
-    const firstTick = fmtAxisTick(series[0].ts);
-    const lastTick = fmtAxisTick(series[series.length - 1].ts);
-    const firstLbl = firstTick ? `${firstTick} BRT` : "";
-    const lastLbl = lastTick ? `${lastTick} BRT` : "";
+    let xAxisLabels = "";
+    if (hasObs && showForecast) {
+      const firstTick = fmtAxisTick(series[0].ts);
+      const firstLbl = firstTick ? `${firstTick} BRT` : "";
+      const lastFcLbl = fmtShortDay(fcDays[fcDays.length - 1].d);
+      xAxisLabels = `
+        <text x="${pL}" y="${H - 6}" fill="#6b7280" font-size="10" font-family="JetBrains Mono, monospace">${escapeHtml(firstLbl)}</text>
+        <text x="${splitX.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#4b5563" font-size="10" font-weight="600" font-family="Inter, sans-serif">${escapeHtml(t("hydro.nowTick"))}</text>
+        <text x="${W - pR}" y="${H - 6}" text-anchor="end" fill="#6d28d9" font-size="10" font-family="JetBrains Mono, monospace">${escapeHtml(lastFcLbl)}</text>
+      `;
+    } else if (hasObs) {
+      const firstTick = fmtAxisTick(series[0].ts);
+      const lastTick = fmtAxisTick(series[series.length - 1].ts);
+      const firstLbl = firstTick ? `${firstTick} BRT` : "";
+      const lastLbl = lastTick ? `${lastTick} BRT` : "";
+      xAxisLabels = `
+        <text x="${pL}" y="${H - 6}" fill="#6b7280" font-size="10" font-family="JetBrains Mono, monospace">${escapeHtml(firstLbl)}</text>
+        <text x="${W - pR}" y="${H - 6}" text-anchor="end" fill="#6b7280" font-size="10" font-family="JetBrains Mono, monospace">${escapeHtml(lastLbl)}</text>
+      `;
+    } else {
+      const firstFcLbl = fmtShortDay(fcDays[0].d);
+      const lastFcLbl = fmtShortDay(fcDays[fcDays.length - 1].d);
+      xAxisLabels = `
+        <text x="${pL}" y="${H - 6}" fill="#6d28d9" font-size="10" font-family="JetBrains Mono, monospace">${escapeHtml(firstFcLbl)}</text>
+        <text x="${W - pR}" y="${H - 6}" text-anchor="end" fill="#6d28d9" font-size="10" font-family="JetBrains Mono, monospace">${escapeHtml(lastFcLbl)}</text>
+      `;
+    }
+
+    const chartTitleLbl =
+      hasObs && showForecast
+        ? t("hydro.yDischargeForecast")
+        : hasObs
+        ? useQ
+          ? t("hydro.yDischarge")
+          : t("hydro.yStage")
+        : t("hydro.yForecastOnly");
 
     svg.innerHTML = `
       <line x1="${pL}" y1="${pT}" x2="${W - pR}" y2="${pT}" stroke="#e5e7eb" />
       <line x1="${pL}" y1="${pT + ph}" x2="${W - pR}" y2="${pT + ph}" stroke="#cbd5e1" />
       ${rainBars}
-      <path d="${areaD}" fill="rgba(59, 120, 246, 0.14)" />
-      <path d="${lineD}" fill="none" stroke="#2563eb" stroke-width="2.2" stroke-linejoin="round" />
+      ${areaD ? `<path d="${areaD}" fill="rgba(59, 120, 246, 0.14)" />` : ""}
+      ${fcBandPath ? `<path d="${fcBandPath}" fill="rgba(124, 58, 237, 0.14)" />` : ""}
+      ${nowDivider}
+      ${lineD ? `<path d="${lineD}" fill="none" stroke="#2563eb" stroke-width="2.2" stroke-linejoin="round" />` : ""}
+      ${fcLinePath ? `<path d="${fcLinePath}" fill="none" stroke="#7c3aed" stroke-width="2.1" stroke-dasharray="5 3.5" stroke-linejoin="round" />` : ""}
       ${bfLine}
-      <circle cx="${pts[pts.length - 1][0].toFixed(1)}" cy="${pts[pts.length - 1][1].toFixed(
-      1
-    )}" r="4" fill="#d93b30" stroke="#ffffff" stroke-width="1.5" />
+      ${obsNowDot}
       <text x="${pL - yGap}" y="${pT + 4}" text-anchor="end" fill="#6b7280" font-size="10" font-family="JetBrains Mono, monospace">${maxLbl}</text>
       <text x="${pL - yGap}" y="${pT + ph + 3}" text-anchor="end" fill="#6b7280" font-size="10" font-family="JetBrains Mono, monospace">${minLbl}</text>
-      <text x="${pL}" y="${pT - 5}" fill="#4b5563" font-size="10.5" font-weight="600">${escapeHtml(
-        useQ ? t("hydro.yDischarge") : t("hydro.yStage")
-      )}</text>
-      <text x="${pL}" y="${H - 6}" fill="#6b7280" font-size="10" font-family="JetBrains Mono, monospace">${firstLbl}</text>
-      <text x="${W - pR}" y="${H - 6}" text-anchor="end" fill="#6b7280" font-size="10" font-family="JetBrains Mono, monospace">${lastLbl}</text>
+      <text x="${pL}" y="${pT - 5}" fill="#4b5563" font-size="10.5" font-weight="600">${escapeHtml(chartTitleLbl)}</text>
+      ${xAxisLabels}
       <g id="hydrograph-hover-layer" style="display:none;pointer-events:none"></g>
     `;
 
     svg.classList.add("is-interactive");
-    STATE.hydrographPlot = {
-      W,
-      H,
-      pL,
-      pR,
-      pT,
-      pB,
-      pw,
-      ph,
-      series,
-      useQ,
-      minV,
-      vSpan,
-    };
+    STATE.hydrographPlot = { W, H, pL, pR, pT, pB, pw, ph, samples };
     hideHydrographHover();
   } else {
     svg.innerHTML = "";
@@ -1788,7 +1954,7 @@ function hideHydrographHover() {
 
 function handleHydrographHover(e) {
   const plot = STATE.hydrographPlot;
-  if (!plot || plot.series.length < 2) return;
+  if (!plot || !plot.samples || plot.samples.length < 2) return;
 
   const svg = document.getElementById("hydrograph-svg");
   const rect = svg.getBoundingClientRect();
@@ -1801,18 +1967,19 @@ function handleHydrographHover(e) {
   }
 
   const clampedX = Math.max(plot.pL, Math.min(plot.W - plot.pR, rawSvgX));
-  const frac = (clampedX - plot.pL) / plot.pw;
-  const idx = Math.max(
-    0,
-    Math.min(plot.series.length - 1, Math.round(frac * (plot.series.length - 1)))
-  );
-  const pt = plot.series[idx];
-  const sx = plot.pL + (idx / (plot.series.length - 1)) * plot.pw;
-  const primaryVal = plot.useQ ? pt.vazao_m3s : pt.cota_m;
-  const sy =
-    primaryVal != null
-      ? plot.pT + plot.ph - ((primaryVal - plot.minV) / plot.vSpan) * plot.ph
-      : plot.pT + plot.ph * 0.5;
+  let best = plot.samples[0];
+  let bestDiff = Math.abs(best.x - clampedX);
+  for (let i = 1; i < plot.samples.length; i++) {
+    const diff = Math.abs(plot.samples[i].x - clampedX);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = plot.samples[i];
+    }
+  }
+
+  const sx = best.x;
+  const sy = best.y;
+  const dotColor = best.kind === "fc" ? "#7c3aed" : "#2563eb";
 
   const layer = document.getElementById("hydrograph-hover-layer");
   if (layer) {
@@ -1822,50 +1989,70 @@ function handleHydrographHover(e) {
       plot.pT + plot.ph
     ).toFixed(1)}" stroke="#64748b" stroke-width="1" stroke-dasharray="3 3" />
       ${
-        primaryVal != null
+        best.hasVal
           ? `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(
               1
-            )}" r="4.2" fill="#2563eb" stroke="#ffffff" stroke-width="1.6" />`
+            )}" r="4.2" fill="${dotColor}" stroke="#ffffff" stroke-width="1.6" />`
           : ""
       }
     `;
   }
 
-  const rows = [];
-  if (pt.vazao_m3s != null) {
-    rows.push(
-      `<div class="chart-tooltip-row">
-         <span class="chart-tooltip-k"><span class="chart-tooltip-dot" style="background:#3b78f6"></span>${escapeHtml(
-           t("hydro.tipDischarge")
-         )}</span>
-         <span class="chart-tooltip-v">${fmtNum(pt.vazao_m3s, 1)} m³/s</span>
-       </div>`
-    );
-  }
-  if (pt.cota_m != null) {
-    rows.push(
-      `<div class="chart-tooltip-row">
-         <span class="chart-tooltip-k"><span class="chart-tooltip-dot" style="background:#60a5fa"></span>${escapeHtml(
-           t("hydro.tipStage")
-         )}</span>
-         <span class="chart-tooltip-v">${fmtNum(pt.cota_m, 2)} m</span>
-       </div>`
-    );
-  }
-  rows.push(
-    `<div class="chart-tooltip-row">
-       <span class="chart-tooltip-k"><span class="chart-tooltip-dot" style="background:#93c5fd"></span>${escapeHtml(
-         t("hydro.tipRain")
-       )}</span>
-       <span class="chart-tooltip-v is-water">${fmtNum(pt.chuva_mm || 0, 1)} mm</span>
-     </div>`
-  );
-
   const tip = document.getElementById("hydrograph-tooltip");
-  tip.innerHTML = `
-    <div class="chart-tooltip-head">${escapeHtml(fmtDate(pt.ts))}</div>
-    ${rows.join("")}
-  `;
+  if (best.kind === "fc") {
+    const head = t("hydro.tipForecastHead", { date: fmtShortDay(best.date) });
+    const note = best.anchored ? t("hydro.tipAnchored") : t("hydro.tipModeled");
+    tip.innerHTML = `
+      <div class="chart-tooltip-head">${escapeHtml(head)}</div>
+      <div class="chart-tooltip-row">
+        <span class="chart-tooltip-k"><span class="chart-tooltip-dot" style="background:#a78bfa"></span>${escapeHtml(
+          t("hydro.tipExpected")
+        )}</span>
+        <span class="chart-tooltip-v is-forecast">${fmtNum(best.q, 1)} m³/s</span>
+      </div>
+      <div class="chart-tooltip-row">
+        <span class="chart-tooltip-k"><span class="chart-tooltip-dot" style="background:#7c3aed"></span>${escapeHtml(
+          t("hydro.tipRange")
+        )}</span>
+        <span class="chart-tooltip-v">${fmtNum(best.lo, 0)}–${fmtNum(best.hi, 0)} m³/s</span>
+      </div>
+      <div class="chart-tooltip-note">${escapeHtml(note)}</div>
+    `;
+  } else {
+    const rows = [];
+    if (best.vazao_m3s != null) {
+      rows.push(
+        `<div class="chart-tooltip-row">
+           <span class="chart-tooltip-k"><span class="chart-tooltip-dot" style="background:#3b78f6"></span>${escapeHtml(
+             t("hydro.tipDischarge")
+           )}</span>
+           <span class="chart-tooltip-v">${fmtNum(best.vazao_m3s, 1)} m³/s</span>
+         </div>`
+      );
+    }
+    if (best.cota_m != null) {
+      rows.push(
+        `<div class="chart-tooltip-row">
+           <span class="chart-tooltip-k"><span class="chart-tooltip-dot" style="background:#60a5fa"></span>${escapeHtml(
+             t("hydro.tipStage")
+           )}</span>
+           <span class="chart-tooltip-v">${fmtNum(best.cota_m, 2)} m</span>
+         </div>`
+      );
+    }
+    rows.push(
+      `<div class="chart-tooltip-row">
+         <span class="chart-tooltip-k"><span class="chart-tooltip-dot" style="background:#93c5fd"></span>${escapeHtml(
+           t("hydro.tipRain")
+         )}</span>
+         <span class="chart-tooltip-v is-water">${fmtNum(best.chuva_mm || 0, 1)} mm</span>
+       </div>`
+    );
+    tip.innerHTML = `
+      <div class="chart-tooltip-head">${escapeHtml(fmtDate(best.ts))}</div>
+      ${rows.join("")}
+    `;
+  }
 
   positionChartTooltip(svg.parentElement, tip, svg, sx, sy, plot.W, plot.H);
 }

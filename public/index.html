@@ -194,7 +194,10 @@
                 <strong id="stage-readout" class="mono">— m</strong>
                 <span id="stage-mode-badge" class="mode-pill mode-live" data-i18n="sim.modeBaseline">Referência</span>
               </label>
-              <button type="button" id="btn-reset-live" class="text-btn" hidden data-i18n="sim.resetLive">Voltar ao valor ao vivo</button>
+              <div class="sim-actions">
+                <button type="button" id="btn-preview-forecast" class="chip-btn forecast-preview-btn" hidden></button>
+                <button type="button" id="btn-reset-live" class="text-btn" hidden data-i18n="sim.resetLive">Voltar ao valor ao vivo</button>
+              </div>
             </div>
             <input
               type="range"
@@ -313,6 +316,10 @@
           <div class="info-item">
             <dt data-i18n="info.popTitle">População Estimada em Risco (WorldPop 2025)</dt>
             <dd data-i18n="info.popDesc">Grade populacional restrita de 1 km combinada com a elevação HAND para estimar moradores potencialmente expostos no nível observado ou simulado.</dd>
+          </div>
+          <div class="info-item">
+            <dt data-i18n="info.forecastTitle">Previsão Hidrológica de 7 Dias (Open-Meteo / GloFAS v4)</dt>
+            <dd data-i18n="info.forecastDesc">Previsão diária por conjunto (faixa mínima–máxima) em grade de ~5 km atualizada diariamente. Quando há telemetria ANA ativa, a curva é ancorada à vazão observada mais recente. Dados sob licença CC BY 4.0.</dd>
           </div>
         </dl>
 

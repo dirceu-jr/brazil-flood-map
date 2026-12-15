@@ -252,9 +252,13 @@ def build_overview_payload(
     metadata: dict[str, dict[str, Any]],
     station_info: dict[str, dict[str, Any]],
     live_snapshot: dict[str, Any],
+    forecasts_snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Assemble the compact /api/overview JSON payload sorted by flood severity."""
+    from forecast_client import build_station_forecast
+
     live_stations = live_snapshot.get("stations", {})
+    fc_stations = (forecasts_snapshot or {}).get("stations", {})
     keyed_rows: list[tuple[tuple[int, float, float], dict[str, Any]]] = []
 
     for gid, meta in metadata.items():
@@ -270,6 +274,13 @@ def build_overview_payload(
             q_ratio if q_ratio is not None else -1.0,
             chuva_24h if chuva_24h is not None else -1.0,
         )
+
+        fc_sev: str | None = None
+        raw_fc = fc_stations.get(gid)
+        if raw_fc:
+            fc = build_station_forecast(raw_fc, meta, live)
+            if fc and fc["peak_severity"] in ("severe", "flood", "attention"):
+                fc_sev = fc["peak_severity"]
 
         keyed_rows.append(
             (
@@ -291,6 +302,7 @@ def build_overview_payload(
                     "vazao_m3s": live["vazao_m3s"] if live else None,
                     "trend": live["trend"] if live else None,
                     "q_ratio_bankfull": q_ratio,
+                    "forecast_severity": fc_sev,
                 },
             )
         )
@@ -300,6 +312,7 @@ def build_overview_payload(
 
     return {
         "fetched_at_utc": live_snapshot.get("fetched_at_utc"),
+        "forecast_fetched_at_utc": (forecasts_snapshot or {}).get("fetched_at_utc"),
         "total_catchments": len(metadata),
         "live_telemetric_count": len(live_stations),
         "severity_counts": live_snapshot.get("severity_counts", {}),

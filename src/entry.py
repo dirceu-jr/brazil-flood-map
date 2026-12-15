@@ -1,7 +1,9 @@
 """
 Cloudflare Python Worker entrypoint for Brazil Flood Map.
 - HTTP API (`fetch`): Read-only flood overview & precomputed R2 DEM/HAND detail endpoints.
-- Cron Trigger (`scheduled`): Automated ANA HidroWebService OAuth + telemetry refresh into R2.
+- Cron Trigger (`scheduled`):
+    * `*/30 * * * *`: Automated ANA HidroWebService OAuth + live telemetry refresh into R2.
+    * `0 9 * * *`: Daily Open-Meteo GloFAS v4 7-day river discharge forecast refresh into R2.
 - Static Frontend (`ASSETS`): Served directly from ./public by Cloudflare Workers Static Assets.
 """
 
@@ -22,19 +24,27 @@ from ana_client import (
     inspect_jwt_expiry,
     refresh_live_snapshot,
 )
+from forecast_client import (
+    build_station_forecast,
+    fetch_single_station_glofas,
+    refresh_glofas_forecasts,
+)
 
 R2_LIVE_SNAPSHOT_KEY = "live/snapshot.json"
 R2_LIVE_OVERVIEW_KEY = "live/overview.json"
+R2_LIVE_FORECASTS_KEY = "live/forecasts.json"
 R2_HAND_KEY_TEMPLATE = "cache/hand/{gid}_v2.json"
+FORECAST_CRON_EXPR = "0 9 * * *"
 DETAIL_PATH_RE = re.compile(r"^/api/catchment/([0-9A-Za-z_-]+)/detail$")
 API_CACHE_CONTROL = "public, max-age=60, stale-while-revalidate=300"
 ISOLATE_LIVE_TTL_S = 60.0
+ISOLATE_FORECAST_TTL_S = 300.0
 
 # Pure-data isolate caches (never store env, request, or binding handles here).
-# Static asset dicts are immutable for the lifetime of a deploy; live R2 blobs use a short TTL.
 _METADATA_CACHE: dict[str, dict[str, Any]] | None = None
 _STATION_INFO_CACHE: dict[str, dict[str, Any]] | None = None
 _SNAPSHOT_CACHE: tuple[float, dict[str, Any], str] | None = None
+_FORECASTS_CACHE: tuple[float, dict[str, Any] | None] | None = None
 _OVERVIEW_RAW_CACHE: tuple[float, str] | None = None
 
 
@@ -128,6 +138,24 @@ async def _load_live_snapshot(
     return {"stations": {}, "severity_counts": {}}, "empty"
 
 
+async def _load_forecasts(
+    env: Any, *, bypass_cache: bool = False
+) -> dict[str, Any] | None:
+    global _FORECASTS_CACHE
+    now = time.monotonic()
+    if not bypass_cache and _FORECASTS_CACHE is not None:
+        cached_at, fc = _FORECASTS_CACHE
+        if now - cached_at < ISOLATE_FORECAST_TTL_S:
+            return fc
+
+    r2_fc = await _load_r2_json(env, R2_LIVE_FORECASTS_KEY)
+    if isinstance(r2_fc, dict) and isinstance(r2_fc.get("stations"), dict):
+        _FORECASTS_CACHE = (now, r2_fc)
+        return r2_fc
+    _FORECASTS_CACHE = (now, None)
+    return None
+
+
 async def _load_station_info(env: Any) -> dict[str, dict[str, Any]]:
     global _STATION_INFO_CACHE
     if _STATION_INFO_CACHE is not None:
@@ -179,12 +207,13 @@ async def _load_or_build_overview_raw(env: Any) -> str:
             return r2_raw
 
     # Cold-deploy fallback before the next Cron run populates live/overview.json
-    metadata, station_info, (snapshot, snap_source) = await asyncio.gather(
+    metadata, station_info, (snapshot, snap_source), forecasts = await asyncio.gather(
         _load_metadata(env),
         _load_station_info(env),
         _load_live_snapshot(env),
+        _load_forecasts(env),
     )
-    payload = build_overview_payload(metadata, station_info, snapshot)
+    payload = build_overview_payload(metadata, station_info, snapshot, forecasts)
     raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     _OVERVIEW_RAW_CACHE = (now, raw)
 
@@ -207,9 +236,10 @@ class Default(WorkerEntrypoint):
             return _json_response({"detail": "Method not allowed"}, status=405)
 
         if path == "/api/health":
-            metadata, (snapshot, source) = await asyncio.gather(
+            metadata, (snapshot, source), forecasts = await asyncio.gather(
                 _load_metadata(self.env),
                 _load_live_snapshot(self.env, bypass_cache=True),
+                _load_forecasts(self.env, bypass_cache=True),
             )
             return _json_response(
                 {
@@ -218,6 +248,8 @@ class Default(WorkerEntrypoint):
                     "live_stations": len(snapshot.get("stations", {})),
                     "snapshot_source": source,
                     "fetched_at_utc": snapshot.get("fetched_at_utc"),
+                    "forecast_stations": len((forecasts or {}).get("stations", {})),
+                    "forecast_fetched_at_utc": (forecasts or {}).get("fetched_at_utc"),
                 }
             )
 
@@ -233,9 +265,10 @@ class Default(WorkerEntrypoint):
             if not meta:
                 return _json_response({"detail": f"Catchment {gid} not found"}, status=404)
 
-            station_info, (snapshot, _), hand_json = await asyncio.gather(
+            station_info, (snapshot, _), forecasts, hand_json = await asyncio.gather(
                 _load_station_info(self.env),
                 _load_live_snapshot(self.env),
+                _load_forecasts(self.env),
                 _load_hand_json(self.env, gid),
             )
             if hand_json is None:
@@ -246,17 +279,26 @@ class Default(WorkerEntrypoint):
                 )
 
             live = snapshot.get("stations", {}).get(gid)
+            raw_fc = (forecasts or {}).get("stations", {}).get(gid)
+            if raw_fc is None and forecasts is None:
+                # Cold-deploy fallback before first daily forecast Cron populates live/forecasts.json
+                raw_fc = await fetch_single_station_glofas(
+                    gid, float(meta["gauge_lat"]), float(meta["gauge_lon"])
+                )
+            station_fc = build_station_forecast(raw_fc, meta, live)
+
             envelope = json.dumps(
                 {
                     "gauge_id": gid,
                     "meta": meta,
                     "station_info": station_info.get(gid, {}),
                     "live": live,
+                    "forecast": station_fc,
                 },
                 ensure_ascii=False,
                 separators=(",", ":"),
             )
-            # Splice pre-serialized HAND JSON directly to avoid parsing & re-dumping 150-400 KB
+            # Splice pre-serialized HAND JSON directly to avoid parsing & re-dumping 100-400 KB
             body = f'{envelope[:-1]},"hand":{hand_json}}}'
             return _raw_json_response(body, cache_control=API_CACHE_CONTROL)
 
@@ -268,10 +310,50 @@ class Default(WorkerEntrypoint):
     async def scheduled(
         self, controller: Any, env: Any = None, ctx: Any = None
     ) -> None:
-        """Cron Trigger handler: authenticate with ANA OAuth and refresh live telemetry in R2."""
-        global _SNAPSHOT_CACHE, _OVERVIEW_RAW_CACHE
+        """Cron Trigger handler: 30-min ANA telemetry refresh & daily GloFAS 7-day forecast refresh."""
+        global _SNAPSHOT_CACHE, _FORECASTS_CACHE, _OVERVIEW_RAW_CACHE
         runtime_env = self.env if getattr(self, "env", None) is not None else env
         cron_expr = getattr(controller, "cron", "unknown")
+        bucket = getattr(runtime_env, "FLOOD_DATA", None)
+        if bucket is None:
+            raise RuntimeError("Missing R2 binding FLOOD_DATA")
+
+        if cron_expr == FORECAST_CRON_EXPR:
+            _log("info", "glofas_cron_started", cron=cron_expr)
+            try:
+                metadata, station_info, (snapshot, _) = await asyncio.gather(
+                    _load_metadata(runtime_env),
+                    _load_station_info(runtime_env),
+                    _load_live_snapshot(runtime_env, bypass_cache=True),
+                )
+                forecasts = await refresh_glofas_forecasts(metadata)
+                overview_payload = build_overview_payload(
+                    metadata, station_info, snapshot, forecasts
+                )
+                forecasts_raw = json.dumps(forecasts, ensure_ascii=False, separators=(",", ":"))
+                overview_raw = json.dumps(overview_payload, ensure_ascii=False, separators=(",", ":"))
+
+                await asyncio.gather(
+                    _put_r2_json_text(bucket, R2_LIVE_FORECASTS_KEY, forecasts_raw),
+                    _put_r2_json_text(bucket, R2_LIVE_OVERVIEW_KEY, overview_raw),
+                )
+                now = time.monotonic()
+                _FORECASTS_CACHE = (now, forecasts)
+                _OVERVIEW_RAW_CACHE = (now, overview_raw)
+                _log(
+                    "info",
+                    "glofas_cron_completed",
+                    cron=cron_expr,
+                    requests_made=forecasts["requests_made"],
+                    failed_batches=forecasts["failed_batches"],
+                    stations_count=forecasts["stations_count"],
+                    elapsed_seconds=forecasts["elapsed_seconds"],
+                )
+            except Exception as exc:
+                _log("error", "glofas_cron_failed", cron=cron_expr, error=str(exc))
+                raise
+            return
+
         mode = getattr(runtime_env, "ANA_REFRESH_MODE", "telemetric") or "telemetric"
         _log("info", "ana_cron_started", cron=cron_expr, mode=mode)
 
@@ -289,10 +371,11 @@ class Default(WorkerEntrypoint):
                 is_jwt=jwt_info["is_jwt"],
                 token_remaining_seconds=jwt_info["remaining_seconds"],
             )
-            metadata, station_info, (prev_snapshot, _) = await asyncio.gather(
+            metadata, station_info, (prev_snapshot, _), forecasts = await asyncio.gather(
                 _load_metadata(runtime_env),
                 _load_station_info(runtime_env),
                 _load_live_snapshot(runtime_env, bypass_cache=True),
+                _load_forecasts(runtime_env, bypass_cache=True),
             )
 
             snapshot = await refresh_live_snapshot(
@@ -302,11 +385,9 @@ class Default(WorkerEntrypoint):
                 token=token,
                 mode=mode,
             )
-            overview_payload = build_overview_payload(metadata, station_info, snapshot)
-
-            bucket = getattr(runtime_env, "FLOOD_DATA", None)
-            if bucket is None:
-                raise RuntimeError("Missing R2 binding FLOOD_DATA")
+            overview_payload = build_overview_payload(
+                metadata, station_info, snapshot, forecasts
+            )
 
             snapshot_raw = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"))
             overview_raw = json.dumps(overview_payload, ensure_ascii=False, separators=(",", ":"))
