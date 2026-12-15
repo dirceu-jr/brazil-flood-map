@@ -1,18 +1,20 @@
 # Brazil Flood Map
 
-Interactive flood monitoring and inundation mapping web application for Brazil, deployed on **Cloudflare Python Workers + Static Assets**, combining **CAMELS-BR v1.2** catchment baselines, automated **ANA HidroWebService** Cron telemetry, and **30 m DEM / HAND** (Height Above Nearest Drainage) modeling.
+Interactive flood monitoring, 7-day forecasting, and inundation mapping web application for Brazil, deployed on **Cloudflare Python Workers + Static Assets + R2**, combining **CAMELS-BR v1.2** catchment baselines, automated **ANA HidroWebService** live telemetry, **Open-Meteo Flood API (GloFAS v4)** 7-day ensemble river forecasts, **WorldPop 2025** population exposure curves, and precomputed **30 m DEM / HAND** (Height Above Nearest Drainage) terrain modeling.
 
 ## Features
 
-- **Nationwide Catchment Overview (897 Basins):** Browse, search (by river, municipality, state/UF, or ANA station code), and filter CAMELS-BR catchments by live flood severity (`Severe`, `Flood`, `Attention`, `Normal`, `Offline`).
-- **Automated ANA Telemetry & 7-Day GloFAS Forecasts via Cron Triggers:**
-  - `*/30 * * * *`: Authenticates with ANA OAuth using Worker Secrets, polls active telemetric gauges (`HidroinfoanaSerieTelemetricaAdotada/v2`), and writes `live/snapshot.json` + `live/overview.json` to **Cloudflare R2**.
-  - `0 9 * * *`: Fetches daily 7-day ensemble river discharge forecasts for all 897 catchments from **Open-Meteo Flood API (GloFAS v4)** in ~18 batched requests, persists `live/forecasts.json` to R2, and anchors forecasts to live ANA discharge when available.
-- **Edge Static Assets (`public/`):** Frontend files (`index.html`, `style.css`, `script.js`, `i18n.js`) and baseline CAMELS-BR GeoJSON/metadata are served directly from Cloudflare's edge CDN with zero Worker invocations.
-- **Zero-Dependency Python Worker & Precomputed R2 HAND Grids:** All 897 catchments' 30 m DEM / HAND grids are precomputed offline (`scripts/precompute_hand.py` + `scripts/hand_engine.py`) and served directly from **Cloudflare R2** (`cache/hand/{gauge_id}_v2.json`) with exact **WorldPop 2025 × HAND** population curves — keeping the deployed Worker pure Python stdlib (< 50 KB) with near-instant cold starts and full Free-tier compatibility.
-- **Interactive Valley Cross-Section (A–A′) & Stage Simulator:** Drag endpoints **A** and **A′** on the Leaflet map to slice terrain and water depth across any valley, drag the HAND water-level slider to simulate inundation extent (`km²`, `%`, and estimated **WorldPop 2025** population at risk), and share direct links (`?basin=...&level=...&filter=...`).
-- **Live Auto-Refresh & Staleness Indicator:** Automatically polls `/api/overview` every 5 minutes while the tab is visible and surfaces an amber warning badge if the ANA snapshot is older than 90 minutes.
-- **Bilingual Interface:** Built-in `pt-BR` (default) and `en` language toggle (`public/i18n.js`).
+- **Nationwide Catchment Overview (897 Basins):** Browse, search (by river, municipality, state/UF, or ANA station code), and filter CAMELS-BR catchments by live flood severity (`Flooding`, `High Flow`, `Live`, `All`) or upcoming **`7d Forecast`** flood alerts (`?filter=forecast`).
+- **7-Day Flood Forecasting & Nationwide Map Playback (Open-Meteo / GloFAS v4):**
+  - **Map Playback Scrubber:** Step or animate (`▶`) day-by-day (`Today → +1d … +7d`) across all 897 Brazilian basins to watch forecasted flood waves propagate.
+  - **Extended Hydrograph & Ensemble Spread:** Pairs 48 h observed ANA discharge and rain bars with a 7-day dashed forecast curve, shaded `min–max` ensemble band, and a **Time-to-Peak** countdown badge (`Peak today / tomorrow / in Xd`).
+  - **Forecast Peak Simulator:** One-click **`7d Peak (~X.X m)`** preview moves the HAND water-level slider directly to the predicted 7-day crest to inspect forecasted flooded area and population at risk.
+- **Automated ANA Telemetry & Daily GloFAS Crons:**
+  - `*/30 * * * *`: Authenticates with ANA OAuth using Worker Secrets, polls active telemetric gauges (`HidroinfoanaSerieTelemetricaAdotada/v2`), and writes `live/snapshot.json` + pre-built `live/overview.json` to **Cloudflare R2**.
+  - `0 9 * * *`: Fetches daily 7-day ensemble river discharge forecasts for all 897 catchments from **Open-Meteo Flood API (GloFAS v4)** in ~18 batched requests, persists `live/forecasts.json` to R2, and dynamically anchors forecasts to live ANA discharge when available.
+- **Zero-Dependency Python Worker & Precomputed R2 HAND Grids:** All 897 catchments' 30 m DEM / HAND grids are precomputed offline (`scripts/precompute_hand.py` + `scripts/hand_engine.py`) and served directly from **Cloudflare R2** (`cache/hand/{gauge_id}_v2.json`) with exact resolution-aware **WorldPop 2025 × HAND** population exposure curves — keeping the deployed Worker pure Python stdlib (< 50 KB) with near-instant cold starts and full Free-tier compatibility.
+- **Interactive Valley Cross-Section (A–A′), Hover Tooltips & Stage Simulator:** Drag endpoints **A** and **A′** on the Leaflet map to slice terrain and water depth across any valley, hover/scrub either chart for exact distance/depth or timestamp/flow/rain readouts, simulate water levels (`km²`, `%`, and estimated **WorldPop 2025** population at risk), inspect official station pages via direct **ANA HidroWeb** links, and share direct URLs (`?basin=...&level=...&filter=...`).
+- **Edge Static Assets, Auto-Refresh & Bilingual UI:** Frontend assets and simplified GeoJSON are served directly from Cloudflare's edge CDN (`public/_headers`); the dashboard auto-refreshes every 5 minutes (with a 90-minute staleness indicator and unified Brasília `BRT` timestamps) and ships with a plain-language **`pt-BR` (default) / `en`** UI plus a native **Info** methodology modal.
 
 ## Project Structure
 
@@ -43,6 +45,7 @@ brazil-flood-map/
 │   └── precompute_hand.py      # Offline HAND precomputation & Cloudflare R2 batch uploader
 ├── input-data/                 # (Git-ignored) Raw CAMELS-BR v1.2 + WorldPop 2025 GeoTIFF
 ├── cache/                      # (Git-ignored) Local boundaries, Terrarium tiles & HAND cache
+├── LICENSE                     # MIT License (source code)
 ├── INITIAL-PROMPT.md           # Original project prompt & architecture notes
 └── FUTURE-WORK.md              # Planned improvements & roadmap ideas
 ```
