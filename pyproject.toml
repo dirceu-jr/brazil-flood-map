@@ -3,6 +3,7 @@ name = "brazil-flood-map"
 version = "0.2.0"
 description = "Brazil Live Flood Map (CAMELS-BR + ANA HidroWebService + 30m DEM/HAND) on Cloudflare Python Workers"
 readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.12"
 dependencies = []
 

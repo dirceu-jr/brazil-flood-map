@@ -159,3 +159,9 @@ uv run pywrangler deploy
 - **Population Data:** [WorldPop Global 2015–2030 (R2025A, Brazil 2025 1 km Constrained)](https://www.worldpop.org/)
 - **7-Day River Forecasts:** [Open-Meteo Flood API](https://open-meteo.com/en/docs/flood-api) / Copernicus [GloFAS v4](https://global-flood.emergency.copernicus.eu/) (CC BY 4.0; non-commercial free API tier)
 - **Project Notes:** [INITIAL-PROMPT.md](INITIAL-PROMPT.md) · [FUTURE-WORK.md](FUTURE-WORK.md)
+
+## License
+
+- **Source code** (`src/`, `public/*.html|css|js`, `scripts/`): Licensed under the [MIT License](LICENSE).
+- **Derived datasets** (`public/data/`): Subject to their upstream licenses and attribution requirements — **CAMELS-BR v1.2** and **WorldPop 2025** under **CC BY 4.0**, and **ANA HidroWebService** under Brazilian public open data terms.
+- **Third-party APIs:** Open-Meteo's free Flood API tier is restricted to non-commercial use (the underlying Copernicus GloFAS v4 dataset is CC BY 4.0); commercial deployments should use a paid Open-Meteo plan or ingest GloFAS directly from Copernicus EWDS.
