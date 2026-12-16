@@ -104,7 +104,10 @@ function readUrlState() {
   const rawLevel = params.get("level");
   const parsedLevel = rawLevel != null && rawLevel.trim() !== "" ? Number(rawLevel) : NaN;
   const level = Number.isFinite(parsedLevel) && parsedLevel >= 0 && parsedLevel <= 45 ? parsedLevel : null;
-  return { basin, filter, level };
+  const rawDay = params.get("day");
+  const parsedDay = rawDay != null && rawDay.trim() !== "" ? Number(rawDay) : NaN;
+  const day = Number.isInteger(parsedDay) && parsedDay >= 1 && parsedDay <= 7 ? parsedDay : 0;
+  return { basin, filter, level, day };
 }
 
 function syncUrlState({ push = false } = {}) {
@@ -129,6 +132,12 @@ function syncUrlState({ push = false } = {}) {
     url.searchParams.delete("filter");
   }
 
+  if (STATE.forecastDayOffset > 0) {
+    url.searchParams.set("day", String(STATE.forecastDayOffset));
+  } else {
+    url.searchParams.delete("day");
+  }
+
   const next = `${url.pathname}${url.search}${url.hash}`;
   const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
   if (next === current) return;
@@ -149,8 +158,12 @@ function applyFilterUI(filterValue) {
 
 async function handlePopState() {
   if (!STATE.overview) return;
-  const { basin, filter, level } = readUrlState();
+  const { basin, filter, level, day } = readUrlState();
   applyFilterUI(filter || "live");
+  stopForecastPlayback();
+  const fcLen = (STATE.overview.forecast_dates || []).length;
+  STATE.forecastDayOffset = day > 0 && fcLen > 0 ? Math.min(day, fcLen) : 0;
+  renderPlaybackBar();
   renderBasinList();
   renderOverviewLayers();
 
@@ -373,6 +386,11 @@ async function loadInitialData() {
       STATE.geojsonData = await geoResp.json();
     }
 
+    const fcLen = (STATE.overview.forecast_dates || []).length;
+    if (urlState.day > 0 && fcLen > 0) {
+      STATE.forecastDayOffset = Math.min(urlState.day, fcLen);
+    }
+
     updateHeaderKPIs();
     renderPlaybackBar();
     renderOverviewLayers();
@@ -553,7 +571,8 @@ function getDisplaySeverity(c) {
   return c.severity || "offline";
 }
 
-function stopForecastPlayback() {
+function stopForecastPlayback({ syncUrl = false } = {}) {
+  const wasPlaying = Boolean(STATE.playbackTimer);
   if (STATE.playbackTimer) {
     window.clearInterval(STATE.playbackTimer);
     STATE.playbackTimer = null;
@@ -567,13 +586,16 @@ function stopForecastPlayback() {
   }
   if (playIcon) playIcon.hidden = false;
   if (pauseIcon) pauseIcon.hidden = true;
+  if (syncUrl && wasPlaying) {
+    syncUrlState({ push: false });
+  }
 }
 
 function toggleForecastPlayback() {
   const dates = STATE.overview?.forecast_dates || [];
   if (!dates.length) return;
   if (STATE.playbackTimer) {
-    stopForecastPlayback();
+    stopForecastPlayback({ syncUrl: true });
     return;
   }
   const btn = document.getElementById("btn-playback-toggle");
@@ -587,20 +609,26 @@ function toggleForecastPlayback() {
   if (pauseIcon) pauseIcon.hidden = false;
 
   const maxDay = dates.length;
-  setForecastDayOffset((STATE.forecastDayOffset + 1) % (maxDay + 1));
+  setForecastDayOffset((STATE.forecastDayOffset + 1) % (maxDay + 1), { syncUrl: false });
   STATE.playbackTimer = window.setInterval(() => {
-    setForecastDayOffset((STATE.forecastDayOffset + 1) % (maxDay + 1));
+    setForecastDayOffset((STATE.forecastDayOffset + 1) % (maxDay + 1), { syncUrl: false });
   }, PLAYBACK_STEP_MS);
 }
 
-function setForecastDayOffset(offset) {
+function setForecastDayOffset(offset, { syncUrl = true } = {}) {
   const dates = STATE.overview?.forecast_dates || [];
   const clamped = Math.max(0, Math.min(dates.length, offset));
-  if (clamped === STATE.forecastDayOffset) return;
+  if (clamped === STATE.forecastDayOffset) {
+    if (syncUrl) syncUrlState({ push: false });
+    return;
+  }
   STATE.forecastDayOffset = clamped;
   renderPlaybackBar();
   renderOverviewLayers();
   renderBasinList();
+  if (syncUrl) {
+    syncUrlState({ push: false });
+  }
 }
 
 function renderPlaybackBar() {
