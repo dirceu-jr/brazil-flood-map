@@ -23,6 +23,11 @@ const TRANSLATIONS = {
     "topbar.staleTitle": "Última coleta da ANA: {full} ({rel}) — acima de 90 min (possível instabilidade na API ANA).",
     "topbar.freshTitle": "Última coleta da ANA: {full} ({rel}). Atualização automática a cada 5 min.",
     "topbar.justNow": "agora",
+    "rel.minAgo": "há {m} min",
+    "rel.hourAgo": "há {h}h",
+    "rel.hourMinAgo": "há {h}h{m}min",
+    "rel.dayAgo": "há {d}d",
+    "rel.dayHourAgo": "há {d}d {h}h",
     "topbar.info": "Info",
     "topbar.infoAria": "Sobre os dados e metodologia",
     "topbar.githubAria": "Abrir repositório do projeto no GitHub",
@@ -208,6 +213,11 @@ const TRANSLATIONS = {
     "topbar.staleTitle": "Latest ANA Cron fetch: {full} ({rel}) — over 90 min old (ANA API may be experiencing downtime).",
     "topbar.freshTitle": "Latest ANA Cron fetch: {full} ({rel}). Auto-refreshes every 5 min.",
     "topbar.justNow": "just now",
+    "rel.minAgo": "{m} min ago",
+    "rel.hourAgo": "{h}h ago",
+    "rel.hourMinAgo": "{h}h {m}m ago",
+    "rel.dayAgo": "{d}d ago",
+    "rel.dayHourAgo": "{d}d {h}h ago",
     "topbar.info": "Info",
     "topbar.infoAria": "About data sources and methodology",
     "topbar.githubAria": "Open project repository on GitHub",
@@ -515,13 +525,29 @@ const I18N = {
   fmtRelative(raw) {
     const dt = this.parseTimestamp(raw);
     if (!dt) return "";
-    const diffSec = Math.round((dt.getTime() - Date.now()) / 1000);
-    if (Math.abs(diffSec) < 60) return this.t("topbar.justNow");
-    const rtf = new Intl.RelativeTimeFormat(this.lang, { numeric: "auto", style: "short" });
-    const absSec = Math.abs(diffSec);
-    if (absSec < 3600) return rtf.format(Math.round(diffSec / 60), "minute");
-    if (absSec < 86400) return rtf.format(Math.round(diffSec / 3600), "hour");
-    return rtf.format(Math.round(diffSec / 86400), "day");
+    const diffSec = Math.round((Date.now() - dt.getTime()) / 1000);
+    // Treat < 60 s (or minor client/server clock skew ahead) as "just now"
+    if (diffSec < 60) {
+      if (diffSec >= -300) return this.t("topbar.justNow");
+      const rtf = new Intl.RelativeTimeFormat(this.lang, { numeric: "auto", style: "short" });
+      return rtf.format(Math.round(-diffSec / 60), "minute");
+    }
+    const totalMin = Math.round(diffSec / 60);
+    if (totalMin < 60) {
+      return this.t("rel.minAgo", { m: totalMin });
+    }
+    const hours = Math.floor(totalMin / 60);
+    const mins = totalMin % 60;
+    if (hours < 24) {
+      return mins > 0
+        ? this.t("rel.hourMinAgo", { h: hours, m: mins })
+        : this.t("rel.hourAgo", { h: hours });
+    }
+    const days = Math.floor(hours / 24);
+    const remH = hours % 24;
+    return remH > 0
+      ? this.t("rel.dayHourAgo", { d: days, h: remH })
+      : this.t("rel.dayAgo", { d: days });
   },
 
   applyDom() {
