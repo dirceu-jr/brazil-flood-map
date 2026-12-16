@@ -35,6 +35,8 @@ const TRANSLATIONS = {
     "rel.dayHourAgo": "há {d}d {h}h",
     "topbar.info": "Info",
     "topbar.infoAria": "Sobre os dados e metodologia",
+    "topbar.criteria": "Critérios",
+    "topbar.criteriaAria": "Critérios de classificação hidrológica",
     "topbar.githubAria": "Abrir repositório do projeto no GitHub",
     "topbar.langAria": "Selecionar idioma",
 
@@ -193,6 +195,7 @@ const TRANSLATIONS = {
     "info.github": "Código-fonte no GitHub",
     "info.close": "Fechar",
     "info.closeAria": "Fechar janela de informações",
+    "info.criteriaCloseAria": "Fechar critérios de classificação",
     "info.classTitle": "Critérios de Classificação Hidrológica",
     "info.classColClass": "Classe",
     "info.classColQ": "Critério por Vazão (Q)",
@@ -253,6 +256,8 @@ const TRANSLATIONS = {
     "rel.dayHourAgo": "{d}d {h}h ago",
     "topbar.info": "Info",
     "topbar.infoAria": "About data sources and methodology",
+    "topbar.criteria": "Criteria",
+    "topbar.criteriaAria": "Hydrological classification criteria",
     "topbar.githubAria": "Open project repository on GitHub",
     "topbar.langAria": "Select language",
 
@@ -411,6 +416,7 @@ const TRANSLATIONS = {
     "info.github": "Source code on GitHub",
     "info.close": "Close",
     "info.closeAria": "Close information dialog",
+    "info.criteriaCloseAria": "Close classification criteria dialog",
     "info.classTitle": "Hydrological Classification Criteria",
     "info.classColClass": "Class",
     "info.classColQ": "Discharge Rule (Q)",

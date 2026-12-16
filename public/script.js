@@ -242,40 +242,35 @@ function bindUI() {
     });
   });
 
-  // Info modal (<dialog>)
-  const infoDialog = document.getElementById("info-dialog");
-  const infoBtn = document.getElementById("btn-info-modal");
-  const criteriaHelpBtn = document.getElementById("btn-classification-help");
-  const infoCloseBtn = document.getElementById("btn-info-close");
-  const infoOkBtn = document.getElementById("btn-info-ok");
-  const openInfoDialog = ({ scrollToClassification = false } = {}) => {
-    if (!infoDialog) return;
-    if (!infoDialog.open) infoDialog.showModal();
-    const body = infoDialog.querySelector(".info-dialog-body");
-    const target = scrollToClassification
-      ? document.getElementById("info-classification")
-      : null;
-    if (target) {
-      target.scrollIntoView({ behavior: "smooth", block: "start" });
-    } else if (body) {
-      body.scrollTop = 0;
-    }
-  };
-  if (infoDialog) {
-    infoBtn?.addEventListener("click", () => openInfoDialog());
-    criteriaHelpBtn?.addEventListener("click", () =>
-      openInfoDialog({ scrollToClassification: true })
-    );
-    const closeInfoDialog = () => {
-      if (infoDialog.open) infoDialog.close();
+  // Info & Classification Criteria modals (<dialog>)
+  const bindDialog = (dialogId, openBtnIds, closeBtnIds) => {
+    const dialog = document.getElementById(dialogId);
+    if (!dialog) return;
+    const openDialog = () => {
+      if (!dialog.open) dialog.showModal();
+      const body = dialog.querySelector(".info-dialog-body");
+      if (body) body.scrollTop = 0;
     };
-    infoCloseBtn?.addEventListener("click", closeInfoDialog);
-    infoOkBtn?.addEventListener("click", closeInfoDialog);
+    const closeDialog = () => {
+      if (dialog.open) dialog.close();
+    };
+    for (const id of openBtnIds) {
+      document.getElementById(id)?.addEventListener("click", openDialog);
+    }
+    for (const id of closeBtnIds) {
+      document.getElementById(id)?.addEventListener("click", closeDialog);
+    }
     // Backdrop light-dismiss fallback for browsers without closedby="any"
-    infoDialog.addEventListener("click", (e) => {
-      if (e.target === infoDialog) closeInfoDialog();
+    dialog.addEventListener("click", (e) => {
+      if (e.target === dialog) closeDialog();
     });
-  }
+  };
+  bindDialog("info-dialog", ["btn-info-modal"], ["btn-info-close", "btn-info-ok"]);
+  bindDialog(
+    "criteria-dialog",
+    ["btn-criteria-modal", "btn-classification-help"],
+    ["btn-criteria-close", "btn-criteria-ok"]
+  );
 
   // Search box
   document.getElementById("basin-search").addEventListener("input", (e) => {
