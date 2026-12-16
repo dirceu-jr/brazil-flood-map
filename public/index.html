@@ -125,8 +125,8 @@
       <section class="card map-card" aria-labelledby="map-card-title">
         <div class="card-header">
           <div class="card-title-group">
-            <h2 id="map-card-title" data-i18n="map.title">Área Inundada</h2>
-            <span id="map-basin-subtitle" class="card-subtitle" data-i18n="map.selectPrompt">Selecione uma bacia para visualizar a inundação</span>
+            <h2 id="map-card-title" data-i18n="map.title">Inundação Estimada</h2>
+            <span id="map-basin-subtitle" class="card-subtitle" data-i18n="map.selectPrompt">Selecione uma bacia para visualizar a inundação estimada</span>
           </div>
           <div class="map-header-controls">
             <span id="map-area-badge" class="area-badge" hidden></span>
@@ -185,12 +185,30 @@
             </label>
             <button type="button" id="btn-fit-basin" class="chip-btn" hidden data-i18n="map.fitBasin">Enquadrar Bacia</button>
           </div>
+          <button
+            type="button"
+            id="hand-estimate-pill"
+            class="hand-estimate-pill"
+            hidden
+            aria-haspopup="dialog"
+            aria-controls="info-dialog"
+            data-i18n-title="map.estimateNoteTitle"
+          >
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M8 2.2 14.2 13H1.8L8 2.2Z" />
+              <path d="M8 6.3v3" />
+              <circle cx="8" cy="11.2" r="0.6" fill="currentColor" stroke="none" />
+            </svg>
+            <strong data-i18n="map.estimateBadge">Estimativa topográfica (HAND)</strong>
+            <span class="hand-estimate-sep" aria-hidden="true">·</span>
+            <span class="hand-estimate-sub" data-i18n="map.estimateSub">Não indica área efetivamente inundada</span>
+          </button>
         </div>
 
         <div class="legend-bar" data-i18n-aria="map.legendAria" aria-label="Legenda do mapa">
           <span class="legend-item">
             <span class="swatch swatch-water" aria-hidden="true"></span>
-            <span data-i18n="map.legend.water">Lâmina d'água inundada</span>
+            <span data-i18n="map.legend.water">Área potencialmente alagável (estimativa)</span>
           </span>
           <span class="legend-item">
             <span class="swatch swatch-terrain" aria-hidden="true"></span>
@@ -257,7 +275,7 @@
             >
             <div class="sim-metrics">
               <div class="metric-tile">
-                <span class="metric-k" data-i18n="sim.floodedArea">Área Inundada</span>
+                <span class="metric-k" data-i18n="sim.floodedArea">Área Estimada</span>
                 <strong id="metric-flood-area" class="metric-v mono">—</strong>
                 <span id="metric-flood-pct" class="metric-sub">—</span>
               </div>

@@ -265,7 +265,7 @@ function bindUI() {
       if (e.target === dialog) closeDialog();
     });
   };
-  bindDialog("info-dialog", ["btn-info-modal"], ["btn-info-close", "btn-info-ok"]);
+  bindDialog("info-dialog", ["btn-info-modal", "hand-estimate-pill"], ["btn-info-close", "btn-info-ok"]);
   bindDialog(
     "criteria-dialog",
     ["btn-criteria-modal", "btn-classification-help"],
@@ -1031,6 +1031,7 @@ async function selectBasin(gaugeId, { initialLevel = null, pushHistory = true } 
 
     updateSelectedBasinStaticLabels(detail);
     document.getElementById("btn-fit-basin").hidden = false;
+    document.getElementById("hand-estimate-pill").hidden = false;
 
     mountBasinMapLayers(detail);
     updateDynamicFloodVisuals({ syncUrl: false });
@@ -1133,6 +1134,7 @@ function clearSelectedBasinView({ syncUrl = false } = {}) {
   refreshOverviewLayerStyles();
   highlightActiveListItem();
   document.getElementById("btn-fit-basin").hidden = true;
+  document.getElementById("hand-estimate-pill").hidden = true;
   document.getElementById("map-basin-subtitle").textContent = t("map.selectPrompt");
   const areaBadge = document.getElementById("map-area-badge");
   areaBadge.textContent = "";
@@ -1321,10 +1323,14 @@ function renderHandOverlay() {
     if (v <= wlCm && wlCm > 0) {
       floodedPixels++;
       const depthNorm = Math.min(1, (wlCm - v) / Math.max(120, wlCm));
-      px[off] = Math.round(92 - depthNorm * 58);
-      px[off + 1] = Math.round(154 - depthNorm * 54);
-      px[off + 2] = Math.round(252 - depthNorm * 14);
-      px[off + 3] = Math.round(148 + depthNorm * 78);
+      const col = i % w;
+      const row = (i - col) / w;
+      // Subtle diagonal cartographic hatching signals modeled topographic estimate vs observed water
+      const onHatch = (col + row) % 5 === 0;
+      px[off] = Math.round((onHatch ? 148 : 88) - depthNorm * 52);
+      px[off + 1] = Math.round((onHatch ? 194 : 150) - depthNorm * 48);
+      px[off + 2] = Math.round(252 - depthNorm * 12);
+      px[off + 3] = Math.round((onHatch ? 115 : 152) + depthNorm * 72);
     } else if (showTerrain) {
       const elevNorm = Math.min(1, (v - wlCm) / maxHandCm);
       px[off] = Math.round(174 - elevNorm * 32);
@@ -1435,7 +1441,7 @@ function updateDynamicFloodVisuals({ syncUrl = false } = {}) {
     fcBtn.hidden = true;
   }
 
-  document.getElementById("metric-flood-area").textContent = `${fmtNum(stats.areaKm2, 1)} km²`;
+  document.getElementById("metric-flood-area").textContent = `~${fmtNum(stats.areaKm2, 1)} km²`;
   document.getElementById("metric-flood-pct").textContent = t("sim.pctOfBasin", {
     pct: fmtNum(stats.pct, 1),
   });
@@ -1701,15 +1707,21 @@ function renderCrossSection() {
   svg.innerHTML = `
     <title id="cross-section-svg-title">${svgTitle}</title>
     <desc id="cross-section-svg-desc">${svgDesc}</desc>
+    <defs>
+      <pattern id="cs-water-hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)">
+        <rect width="7" height="7" fill="rgba(59, 120, 246, 0.24)" />
+        <line x1="0" y1="0" x2="0" y2="7" stroke="rgba(37, 99, 235, 0.32)" stroke-width="2" />
+      </pattern>
+    </defs>
     ${yTicksHtml}
 
-    ${waterPolys.map((p) => `<path d="${p}" fill="rgba(59, 120, 246, 0.34)" />`).join("")}
+    ${waterPolys.map((p) => `<path d="${p}" fill="url(#cs-water-hatch)" />`).join("")}
     ${waterTopLines
       .map(
         ([x1, x2, y]) =>
           `<line x1="${x1.toFixed(1)}" y1="${y.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y.toFixed(
             1
-          )}" stroke="#3b78f6" stroke-width="2.4" stroke-linecap="round" />`
+          )}" stroke="#3b78f6" stroke-width="2.2" stroke-dasharray="5 3" stroke-linecap="round" />`
       )
       .join("")}
 

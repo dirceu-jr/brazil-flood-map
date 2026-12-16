@@ -827,6 +827,66 @@ img {
   backdrop-filter: blur(6px);
 }
 
+.hand-estimate-pill {
+  position: absolute;
+  inset: auto 10px 26px auto;
+  z-index: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-inline-size: calc(100% - 140px);
+  padding: 5px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid #fcd34d;
+  background: rgba(255, 251, 235, 0.94);
+  color: #92400e;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.25;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 2px 8px rgba(17, 24, 39, 0.12);
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.hand-estimate-pill[hidden] {
+  display: none;
+}
+
+.hand-estimate-pill:hover {
+  background: #fef3c7;
+  border-color: #f59e0b;
+}
+
+.hand-estimate-pill:focus-visible {
+  outline: 2px solid #d97706;
+  outline-offset: 2px;
+}
+
+.hand-estimate-pill svg {
+  flex: none;
+  color: #d97706;
+}
+
+.hand-estimate-pill strong {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.hand-estimate-sub {
+  color: #78350f;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 720px) {
+  .hand-estimate-sep,
+  .hand-estimate-sub {
+    display: none;
+  }
+}
+
 .chip-btn {
   border: 1px solid var(--border-strong);
   background: rgba(255, 255, 255, 0.95);
@@ -873,7 +933,12 @@ img {
 }
 
 .swatch-water {
-  background: var(--water-blue);
+  background: repeating-linear-gradient(
+    -45deg,
+    #2b6be6 0 2.5px,
+    #8eb8ff 2.5px 5px
+  );
+  border: 1px solid #2563eb;
 }
 
 .swatch-terrain {
