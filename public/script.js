@@ -750,6 +750,7 @@ function renderPlaybackBar() {
     dateLbl.textContent = fmtShortDay(dates[STATE.forecastDayOffset - 1]);
     dateLbl.hidden = false;
   } else {
+    dateLbl.textContent = "";
     dateLbl.hidden = true;
   }
 }
