@@ -10,11 +10,12 @@ Cloudflare Python Worker entrypoint for Brazil Flood Map.
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import re
 import time
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from workers import Response, WorkerEntrypoint
 
@@ -231,10 +232,182 @@ async def _load_or_build_overview_raw(env: Any) -> str:
     return raw
 
 
+def _is_valid_admin_auth(request: Any, admin_token: str) -> bool:
+    """Validate `Authorization: Bearer <ADMIN_TOKEN>` in constant time."""
+    auth_header = (request.headers.get("authorization") or "").strip()
+    parts = auth_header.split(None, 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return False
+    return hmac.compare_digest(parts[1].strip().encode("utf-8"), admin_token.encode("utf-8"))
+
+
+async def _run_glofas_refresh(
+    runtime_env: Any,
+    *,
+    part: int,
+    total_parts: int,
+    trigger: str,
+) -> dict[str, Any]:
+    """Run one Open-Meteo GloFAS forecast shard refresh and persist forecasts + overview to R2."""
+    global _FORECASTS_CACHE, _OVERVIEW_RAW_CACHE
+    bucket = getattr(runtime_env, "FLOOD_DATA", None)
+    if bucket is None:
+        raise RuntimeError("Missing R2 binding FLOOD_DATA")
+
+    _log("info", "glofas_cron_started", trigger=trigger, part=part, total_parts=total_parts)
+    try:
+        metadata, station_info, (snapshot, _), prev_forecasts = await asyncio.gather(
+            _load_metadata(runtime_env),
+            _load_station_info(runtime_env),
+            _load_live_snapshot(runtime_env, bypass_cache=True),
+            _load_forecasts(runtime_env, bypass_cache=True),
+        )
+        forecasts = await refresh_glofas_forecasts(
+            metadata,
+            part=part,
+            total_parts=total_parts,
+            prev_forecasts=prev_forecasts,
+        )
+        overview_payload = build_overview_payload(
+            metadata, station_info, snapshot, forecasts
+        )
+        forecasts_raw = json.dumps(forecasts, ensure_ascii=False, separators=(",", ":"))
+        overview_raw = json.dumps(overview_payload, ensure_ascii=False, separators=(",", ":"))
+
+        await asyncio.gather(
+            _put_r2_json_text(bucket, R2_LIVE_FORECASTS_KEY, forecasts_raw),
+            _put_r2_json_text(bucket, R2_LIVE_OVERVIEW_KEY, overview_raw),
+        )
+        now = time.monotonic()
+        _FORECASTS_CACHE = (now, forecasts)
+        _OVERVIEW_RAW_CACHE = (now, overview_raw)
+
+        summary = {
+            "part": forecasts["part"],
+            "total_parts": forecasts["total_parts"],
+            "slice_size": forecasts["slice_size"],
+            "slice_fetched": forecasts["slice_fetched"],
+            "requests_made": forecasts["requests_made"],
+            "failed_batches": forecasts["failed_batches"],
+            "status_counts": forecasts["status_counts"],
+            "stations_count": forecasts["stations_count"],
+            "elapsed_seconds": forecasts["elapsed_seconds"],
+        }
+        _log("info", "glofas_cron_completed", trigger=trigger, **summary)
+        return summary
+    except Exception as exc:
+        _log("error", "glofas_cron_failed", trigger=trigger, part=part, error=str(exc))
+        raise
+
+
+async def _run_ana_refresh(runtime_env: Any, *, trigger: str) -> dict[str, Any]:
+    """Run ANA OAuth + live telemetry refresh and persist snapshot + overview to R2."""
+    global _SNAPSHOT_CACHE, _OVERVIEW_RAW_CACHE
+    bucket = getattr(runtime_env, "FLOOD_DATA", None)
+    if bucket is None:
+        raise RuntimeError("Missing R2 binding FLOOD_DATA")
+
+    mode = getattr(runtime_env, "ANA_REFRESH_MODE", "telemetric") or "telemetric"
+    _log("info", "ana_cron_started", trigger=trigger, mode=mode)
+    try:
+        token, auth_source = await authenticate_ana(
+            identificador=getattr(runtime_env, "ANA_IDENTIFICADOR", ""),
+            senha=getattr(runtime_env, "ANA_SENHA", ""),
+        )
+        jwt_info = inspect_jwt_expiry(token)
+        _log(
+            "info",
+            "ana_auth_ok",
+            trigger=trigger,
+            auth_source=auth_source,
+            is_jwt=jwt_info["is_jwt"],
+            token_remaining_seconds=jwt_info["remaining_seconds"],
+        )
+        metadata, station_info, (prev_snapshot, _), forecasts = await asyncio.gather(
+            _load_metadata(runtime_env),
+            _load_station_info(runtime_env),
+            _load_live_snapshot(runtime_env, bypass_cache=True),
+            _load_forecasts(runtime_env, bypass_cache=True),
+        )
+
+        snapshot = await refresh_live_snapshot(
+            metadata=metadata,
+            station_info=station_info,
+            prev_snapshot=prev_snapshot,
+            token=token,
+            mode=mode,
+        )
+        overview_payload = build_overview_payload(
+            metadata, station_info, snapshot, forecasts
+        )
+
+        snapshot_raw = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"))
+        overview_raw = json.dumps(overview_payload, ensure_ascii=False, separators=(",", ":"))
+
+        await asyncio.gather(
+            _put_r2_json_text(bucket, R2_LIVE_SNAPSHOT_KEY, snapshot_raw),
+            _put_r2_json_text(bucket, R2_LIVE_OVERVIEW_KEY, overview_raw),
+        )
+        now = time.monotonic()
+        _SNAPSHOT_CACHE = (now, snapshot, "r2")
+        _OVERVIEW_RAW_CACHE = (now, overview_raw)
+
+        summary = {
+            "mode": snapshot["refresh_mode"],
+            "requests_made": snapshot["requests_made"],
+            "stations_polled": snapshot["stations_polled"],
+            "failed_batches": snapshot["failed_batches"],
+            "retries_used": snapshot["retries_used"],
+            "carried_forward": snapshot["carried_forward"],
+            "status_counts": snapshot["status_counts"],
+            "live_telemetric_count": snapshot["live_telemetric_count"],
+            "severity_counts": snapshot["severity_counts"],
+            "elapsed_seconds": snapshot["elapsed_seconds"],
+        }
+        _log("info", "ana_cron_completed", trigger=trigger, **summary)
+        return summary
+    except Exception as exc:
+        _log("error", "ana_cron_failed", trigger=trigger, error=str(exc))
+        raise
+
+
 class Default(WorkerEntrypoint):
     async def fetch(self, request: Any) -> Response:
         url = urlparse(request.url)
         path = url.path
+
+        if path == "/api/admin/trigger":
+            # Fail closed: invisible (404) unless ADMIN_TOKEN secret is configured
+            admin_token = (getattr(self.env, "ADMIN_TOKEN", "") or "").strip()
+            if not admin_token:
+                return _json_response({"detail": "Not found"}, status=404)
+            if request.method != "POST":
+                return _json_response({"detail": "Method not allowed"}, status=405)
+            if not _is_valid_admin_auth(request, admin_token):
+                return _json_response({"detail": "Unauthorized"}, status=401)
+
+            job = (parse_qs(url.query).get("job") or [""])[0].strip().lower()
+            try:
+                if job == "ana":
+                    summary = await _run_ana_refresh(self.env, trigger="admin")
+                elif job == "glofas1":
+                    summary = await _run_glofas_refresh(
+                        self.env, part=1, total_parts=2, trigger="admin"
+                    )
+                elif job == "glofas2":
+                    summary = await _run_glofas_refresh(
+                        self.env, part=2, total_parts=2, trigger="admin"
+                    )
+                else:
+                    return _json_response(
+                        {"detail": "Invalid job. Use job=ana, job=glofas1, or job=glofas2"},
+                        status=400,
+                    )
+                return _json_response({"ok": True, "job": job, **summary})
+            except Exception as exc:
+                return _json_response(
+                    {"ok": False, "job": job, "detail": str(exc)}, status=500
+                )
 
         if request.method != "GET" and path.startswith("/api/"):
             return _json_response({"detail": "Method not allowed"}, status=405)
@@ -315,122 +488,14 @@ class Default(WorkerEntrypoint):
         self, controller: Any, env: Any = None, ctx: Any = None
     ) -> None:
         """Cron Trigger handler: 30-min ANA telemetry refresh & daily GloFAS 7-day forecast refresh."""
-        global _SNAPSHOT_CACHE, _FORECASTS_CACHE, _OVERVIEW_RAW_CACHE
         runtime_env = self.env if getattr(self, "env", None) is not None else env
         cron_expr = getattr(controller, "cron", "unknown")
-        bucket = getattr(runtime_env, "FLOOD_DATA", None)
-        if bucket is None:
-            raise RuntimeError("Missing R2 binding FLOOD_DATA")
 
         if cron_expr in FORECAST_CRON_PARTS:
             part, total_parts = FORECAST_CRON_PARTS[cron_expr]
-            _log("info", "glofas_cron_started", cron=cron_expr, part=part, total_parts=total_parts)
-            try:
-                metadata, station_info, (snapshot, _), prev_forecasts = await asyncio.gather(
-                    _load_metadata(runtime_env),
-                    _load_station_info(runtime_env),
-                    _load_live_snapshot(runtime_env, bypass_cache=True),
-                    _load_forecasts(runtime_env, bypass_cache=True),
-                )
-                forecasts = await refresh_glofas_forecasts(
-                    metadata,
-                    part=part,
-                    total_parts=total_parts,
-                    prev_forecasts=prev_forecasts,
-                )
-                overview_payload = build_overview_payload(
-                    metadata, station_info, snapshot, forecasts
-                )
-                forecasts_raw = json.dumps(forecasts, ensure_ascii=False, separators=(",", ":"))
-                overview_raw = json.dumps(overview_payload, ensure_ascii=False, separators=(",", ":"))
-
-                await asyncio.gather(
-                    _put_r2_json_text(bucket, R2_LIVE_FORECASTS_KEY, forecasts_raw),
-                    _put_r2_json_text(bucket, R2_LIVE_OVERVIEW_KEY, overview_raw),
-                )
-                now = time.monotonic()
-                _FORECASTS_CACHE = (now, forecasts)
-                _OVERVIEW_RAW_CACHE = (now, overview_raw)
-                _log(
-                    "info",
-                    "glofas_cron_completed",
-                    cron=cron_expr,
-                    part=forecasts["part"],
-                    total_parts=forecasts["total_parts"],
-                    slice_size=forecasts["slice_size"],
-                    slice_fetched=forecasts["slice_fetched"],
-                    requests_made=forecasts["requests_made"],
-                    failed_batches=forecasts["failed_batches"],
-                    status_counts=forecasts["status_counts"],
-                    stations_count=forecasts["stations_count"],
-                    elapsed_seconds=forecasts["elapsed_seconds"],
-                )
-            except Exception as exc:
-                _log("error", "glofas_cron_failed", cron=cron_expr, part=part, error=str(exc))
-                raise
+            await _run_glofas_refresh(
+                runtime_env, part=part, total_parts=total_parts, trigger=cron_expr
+            )
             return
 
-        mode = getattr(runtime_env, "ANA_REFRESH_MODE", "telemetric") or "telemetric"
-        _log("info", "ana_cron_started", cron=cron_expr, mode=mode)
-
-        try:
-            token, auth_source = await authenticate_ana(
-                identificador=getattr(runtime_env, "ANA_IDENTIFICADOR", ""),
-                senha=getattr(runtime_env, "ANA_SENHA", ""),
-            )
-            jwt_info = inspect_jwt_expiry(token)
-            _log(
-                "info",
-                "ana_auth_ok",
-                cron=cron_expr,
-                auth_source=auth_source,
-                is_jwt=jwt_info["is_jwt"],
-                token_remaining_seconds=jwt_info["remaining_seconds"],
-            )
-            metadata, station_info, (prev_snapshot, _), forecasts = await asyncio.gather(
-                _load_metadata(runtime_env),
-                _load_station_info(runtime_env),
-                _load_live_snapshot(runtime_env, bypass_cache=True),
-                _load_forecasts(runtime_env, bypass_cache=True),
-            )
-
-            snapshot = await refresh_live_snapshot(
-                metadata=metadata,
-                station_info=station_info,
-                prev_snapshot=prev_snapshot,
-                token=token,
-                mode=mode,
-            )
-            overview_payload = build_overview_payload(
-                metadata, station_info, snapshot, forecasts
-            )
-
-            snapshot_raw = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"))
-            overview_raw = json.dumps(overview_payload, ensure_ascii=False, separators=(",", ":"))
-
-            await asyncio.gather(
-                _put_r2_json_text(bucket, R2_LIVE_SNAPSHOT_KEY, snapshot_raw),
-                _put_r2_json_text(bucket, R2_LIVE_OVERVIEW_KEY, overview_raw),
-            )
-            now = time.monotonic()
-            _SNAPSHOT_CACHE = (now, snapshot, "r2")
-            _OVERVIEW_RAW_CACHE = (now, overview_raw)
-
-            _log(
-                "info",
-                "ana_cron_completed",
-                cron=cron_expr,
-                mode=snapshot["refresh_mode"],
-                requests_made=snapshot["requests_made"],
-                stations_polled=snapshot["stations_polled"],
-                failed_batches=snapshot["failed_batches"],
-                retries_used=snapshot["retries_used"],
-                carried_forward=snapshot["carried_forward"],
-                status_counts=snapshot["status_counts"],
-                live_telemetric_count=snapshot["live_telemetric_count"],
-                severity_counts=snapshot["severity_counts"],
-                elapsed_seconds=snapshot["elapsed_seconds"],
-            )
-        except Exception as exc:
-            _log("error", "ana_cron_failed", cron=cron_expr, error=str(exc))
-            raise
+        await _run_ana_refresh(runtime_env, trigger=cron_expr)

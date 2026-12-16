@@ -78,11 +78,20 @@ uv run pywrangler deploy
 # 4. Attach ANA OAuth credentials as Worker Secrets (must run after initial deploy)
 npx wrangler secret put ANA_IDENTIFICADOR
 npx wrangler secret put ANA_SENHA
+#    (Optional) Enable manual Cron triggers via POST /api/admin/trigger (stays 404 if unset)
+# npx wrangler secret put ADMIN_TOKEN
 
 # 5. Precompute all 897 HAND terrain grids (~3-4 min, resumable) and upload them to R2
 #    (If cache/hand/*_v2.json already exists locally, pass --upload-only instead of --all --upload-r2)
 uv run --with numpy --with pillow --with requests \
   python scripts/precompute_hand.py --all --workers 6 --upload-r2 --bucket brazil-flood-map-data
+
+# 6. (Optional) Seed live ANA + GloFAS data immediately without waiting for the next Cron
+#    Requires ADMIN_TOKEN to be set in Step 4; wait ~65s between glofas1 and glofas2
+# curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" "https://<your-worker>.workers.dev/api/admin/trigger?job=ana"
+# curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" "https://<your-worker>.workers.dev/api/admin/trigger?job=glofas1"
+# sleep 65
+# curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" "https://<your-worker>.workers.dev/api/admin/trigger?job=glofas2"
 ```
 
 #### What to Expect Right After an Empty Deploy
@@ -124,9 +133,9 @@ curl "http://localhost:8787/cdn-cgi/local/scheduled?cron=5+9+*+*+*"
 curl "http://localhost:8787/cdn-cgi/local/scheduled?cron=10+9+*+*+*"
 ```
 
-## API Endpoints (Read-Only)
+## API Endpoints
 
-All manual refresh and token-configuration endpoints have been removed; live ANA updates happen exclusively in the scheduled Cron handler.
+All public endpoints are read-only; live ANA and GloFAS refreshes run in the scheduled Cron handler (with an optional fail-closed admin trigger if `ADMIN_TOKEN` is configured).
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
@@ -134,6 +143,7 @@ All manual refresh and token-configuration endpoints have been removed; live ANA
 | `GET` | `/api/overview` | Pre-built overview of all 897 catchments sorted by live flood severity (written by Cron to R2) |
 | `GET` | `/data/catchments_simplified.geojson` | Simplified 897-catchment GeoJSON served directly from Cloudflare Static Assets |
 | `GET` | `/api/catchment/{gauge_id}/detail` | Catchment metadata, live 48 h telemetry, 7-day forecast, and precomputed R2 DEM/HAND package |
+| `POST` | `/api/admin/trigger?job=ana\|glofas1\|glofas2` | Optional manual Cron trigger (`Authorization: Bearer <ADMIN_TOKEN>`; returns `404` when `ADMIN_TOKEN` is unset) |
 
 ## Full Offline Data Rebuild (Optional)
 

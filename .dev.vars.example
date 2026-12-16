@@ -2,3 +2,5 @@
 # Copy to `.dev.vars` (git-ignored). In production, set with `wrangler secret put`.
 ANA_IDENTIFICADOR=
 ANA_SENHA=
+# Optional: enables POST /api/admin/trigger?job=ana|glofas1|glofas2 (returns 404 when unset)
+# ADMIN_TOKEN=
