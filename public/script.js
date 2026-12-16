@@ -1035,19 +1035,39 @@ async function selectBasin(gaugeId, { initialLevel = null, pushHistory = true } 
 }
 
 function renderEmptyInspectorState() {
+  STATE.fullRelief = false;
+  STATE.customTransect = null;
+  STATE.waterLevelM = 3.0;
+  STATE.liveWaterLevelM = 3.0;
+
+  const zoomBtn = document.getElementById("btn-zoom-relief");
+  if (zoomBtn) zoomBtn.setAttribute("aria-pressed", "false");
+
   const slider = document.getElementById("stage-slider");
+  slider.min = "0";
+  slider.max = "18";
+  slider.value = "3.0";
   slider.disabled = true;
   document.getElementById("stage-readout").textContent = "— m";
   const badge = document.getElementById("stage-mode-badge");
   badge.textContent = t("sim.modeBaseline");
   badge.className = "mode-pill mode-live";
-  document.getElementById("btn-preview-forecast").hidden = true;
+  const fcBtn = document.getElementById("btn-preview-forecast");
+  fcBtn.hidden = true;
+  fcBtn.textContent = "";
+  fcBtn.title = "";
+  fcBtn.classList.remove("is-alert");
   document.getElementById("btn-reset-live").hidden = true;
   document.getElementById("transect-meta").textContent = t("cs.dragHint");
   document.getElementById("hydrograph-subtitle").textContent = t("hydro.subtitleDefault");
 
   const peakBadge = document.getElementById("forecast-peak-badge");
-  if (peakBadge) peakBadge.hidden = true;
+  if (peakBadge) {
+    peakBadge.hidden = true;
+    peakBadge.textContent = "";
+    peakBadge.title = "";
+    peakBadge.classList.remove("is-alert");
+  }
   const sevBadge = document.getElementById("severity-badge");
   sevBadge.className = "severity-badge severity-offline";
   sevBadge.textContent = "—";
