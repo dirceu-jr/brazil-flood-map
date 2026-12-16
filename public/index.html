@@ -35,27 +35,27 @@
       </a>
 
       <div class="kpi-strip" role="group" data-i18n-aria="kpi.groupAria" aria-label="Filtrar bacias por situação de cheia ao vivo">
-        <button type="button" class="kpi-pill kpi-flood" data-filter="flood" aria-pressed="false">
+        <button type="button" class="kpi-pill kpi-flood" data-filter="flood" aria-pressed="false" data-i18n-title="kpi.floodTitle">
           <span class="dot dot-flood" aria-hidden="true"></span>
           <strong id="kpi-flood-count">—</strong>
           <span data-i18n="kpi.flood">Inundação</span>
         </button>
-        <button type="button" class="kpi-pill kpi-attention" data-filter="attention" aria-pressed="false">
+        <button type="button" class="kpi-pill kpi-attention" data-filter="attention" aria-pressed="false" data-i18n-title="kpi.attentionTitle">
           <span class="dot dot-attention" aria-hidden="true"></span>
           <strong id="kpi-attention-count">—</strong>
           <span data-i18n="kpi.attention">Vazão Alta</span>
         </button>
-        <button type="button" class="kpi-pill kpi-normal" data-filter="live" aria-pressed="true">
+        <button type="button" class="kpi-pill kpi-normal" data-filter="live" aria-pressed="true" data-i18n-title="kpi.liveTitle">
           <span class="dot dot-normal" aria-hidden="true"></span>
           <strong id="kpi-live-count">—</strong>
           <span id="kpi-live-label" data-i18n="kpi.live">Ao Vivo</span>
         </button>
-        <button type="button" class="kpi-pill kpi-forecast" data-filter="forecast" aria-pressed="false">
+        <button type="button" class="kpi-pill kpi-forecast" data-filter="forecast" aria-pressed="false" data-i18n-title="kpi.forecastTitle">
           <span class="dot dot-forecast" aria-hidden="true"></span>
           <strong id="kpi-forecast-count">—</strong>
           <span data-i18n="kpi.forecast">Previsão 7d</span>
         </button>
-        <button type="button" class="kpi-pill" data-filter="all" aria-pressed="false">
+        <button type="button" class="kpi-pill" data-filter="all" aria-pressed="false" data-i18n-title="kpi.allTitle">
           <strong id="kpi-total-count">897</strong>
           <span data-i18n="kpi.all">Todas</span>
         </button>
@@ -300,7 +300,19 @@
 
             <div class="baseline-bar-block">
               <div class="baseline-head">
-                <span class="muted-label" data-i18n="hydro.contextTitle">Histórico de Vazões</span>
+                <span class="baseline-title-wrap">
+                  <span class="muted-label" data-i18n="hydro.contextTitle">Histórico de Vazões</span>
+                  <button
+                    type="button"
+                    id="btn-classification-help"
+                    class="inline-help-btn"
+                    aria-haspopup="dialog"
+                    aria-controls="info-dialog"
+                    data-i18n-aria="hydro.criteriaAria"
+                    data-i18n-title="hydro.criteriaAria"
+                    aria-label="Ver critérios e limiares de classificação hidrológica"
+                  >?</button>
+                </span>
                 <span id="baseline-years" class="muted-label mono">—</span>
               </div>
               <div id="baseline-meter" class="baseline-meter"></div>
@@ -334,10 +346,53 @@
       </header>
 
       <div class="info-dialog-body">
+        <section id="info-classification" class="info-classification" aria-labelledby="info-class-title">
+          <h3 id="info-class-title" data-i18n="info.classTitle">Critérios de Classificação Hidrológica</h3>
+          <div class="criteria-table-wrap">
+            <table class="criteria-table">
+              <thead>
+                <tr>
+                  <th scope="col" data-i18n="info.classColClass">Classe</th>
+                  <th scope="col" data-i18n="info.classColQ">Critério por Vazão (Q)</th>
+                  <th scope="col" data-i18n="info.classColStage">Fallback (somente Cota)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><span class="severity-badge severity-normal" data-i18n="severity.normal">Normal</span></td>
+                  <td class="mono" data-i18n-html="info.classRuleNormalQ">Q &lt; P90</td>
+                  <td class="mono" data-i18n-html="info.classRuleNormalS">cota &lt; d<sub>bf</sub></td>
+                </tr>
+                <tr>
+                  <td><span class="severity-badge severity-attention" data-i18n="severity.attention">Vazão Alta</span></td>
+                  <td class="mono" data-i18n-html="info.classRuleAttnQ">P90 &le; Q &lt; Q<sub>calha</sub></td>
+                  <td class="mono" data-i18n-html="info.classRuleAttnS">d<sub>bf</sub> &le; cota &lt; 1,4 &times; d<sub>bf</sub></td>
+                </tr>
+                <tr>
+                  <td><span class="severity-badge severity-flood" data-i18n="severity.flood">Inundação</span></td>
+                  <td class="mono" data-i18n-html="info.classRuleFloodQ">Q<sub>calha</sub> &le; Q &lt; Q<sub>TR10</sub></td>
+                  <td class="mono" data-i18n-html="info.classRuleFloodS">cota &ge; 1,4 &times; d<sub>bf</sub></td>
+                </tr>
+                <tr>
+                  <td><span class="severity-badge severity-severe" data-i18n="severity.severe">Cheia Severa</span></td>
+                  <td class="mono" data-i18n-html="info.classRuleSevereQ">Q &ge; Q<sub>TR10</sub></td>
+                  <td class="mono">—</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <ul class="criteria-notes">
+            <li data-i18n-html="info.classNotePercentiles"></li>
+            <li data-i18n-html="info.classNoteReturn"></li>
+            <li data-i18n-html="info.classNoteDepth"></li>
+            <li data-i18n-html="info.classNoteForecast"></li>
+          </ul>
+        </section>
+
         <dl class="info-list">
           <div class="info-item">
             <dt data-i18n="info.camelsTitle">Bacias e Referências Históricas (CAMELS-BR)</dt>
-            <dd data-i18n="info.camelsDesc">897 bacias hidrográficas brasileiras com séries históricas de vazão para cálculo da mediana (Q50), vazão alta (Q90), calha cheia (~2 anos) e cheia de 10 anos.</dd>
+            <dd data-i18n="info.camelsDesc">897 bacias hidrográficas brasileiras com séries históricas diárias de vazão usadas para calcular os percentis estatísticos (P50, P90, P95) e os períodos de retorno de cheia (2, 5 e 10 anos).</dd>
           </div>
           <div class="info-item">
             <dt data-i18n="info.anaTitle">Telemetria ao Vivo (ANA)</dt>

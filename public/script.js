@@ -245,12 +245,27 @@ function bindUI() {
   // Info modal (<dialog>)
   const infoDialog = document.getElementById("info-dialog");
   const infoBtn = document.getElementById("btn-info-modal");
+  const criteriaHelpBtn = document.getElementById("btn-classification-help");
   const infoCloseBtn = document.getElementById("btn-info-close");
   const infoOkBtn = document.getElementById("btn-info-ok");
-  if (infoDialog && infoBtn) {
-    infoBtn.addEventListener("click", () => {
-      if (!infoDialog.open) infoDialog.showModal();
-    });
+  const openInfoDialog = ({ scrollToClassification = false } = {}) => {
+    if (!infoDialog) return;
+    if (!infoDialog.open) infoDialog.showModal();
+    const body = infoDialog.querySelector(".info-dialog-body");
+    const target = scrollToClassification
+      ? document.getElementById("info-classification")
+      : null;
+    if (target) {
+      target.scrollIntoView({ behavior: "smooth", block: "start" });
+    } else if (body) {
+      body.scrollTop = 0;
+    }
+  };
+  if (infoDialog) {
+    infoBtn?.addEventListener("click", () => openInfoDialog());
+    criteriaHelpBtn?.addEventListener("click", () =>
+      openInfoDialog({ scrollToClassification: true })
+    );
     const closeInfoDialog = () => {
       if (infoDialog.open) infoDialog.close();
     };
@@ -1071,6 +1086,7 @@ function renderEmptyInspectorState() {
   const sevBadge = document.getElementById("severity-badge");
   sevBadge.className = "severity-badge severity-offline";
   sevBadge.textContent = "—";
+  sevBadge.removeAttribute("title");
 
   for (const id of [
     "metric-flood-area",
@@ -1798,6 +1814,27 @@ function renderHydrographAndBaselines(detail) {
   badge.textContent = live
     ? `${severityLabel(sev)} · ${window.I18N.tReturnPeriod(live.return_period_label)}`
     : t("severity.offline");
+  if (live && live.vazao_m3s != null) {
+    const yearsStr = stats.year_min
+      ? t("hydro.years", { min: stats.year_min, max: stats.year_max, n: stats.n_years || 0 })
+      : "CAMELS-BR";
+    badge.title = t("hydro.sevTipDischarge", {
+      q: fmtNum(live.vazao_m3s, 1),
+      years: yearsStr,
+      q90: stats.q90 != null ? fmtNum(stats.q90, 1) : "—",
+      qbf: stats.q_bankfull != null ? fmtNum(stats.q_bankfull, 1) : "—",
+      q10: stats.q10_yr != null ? fmtNum(stats.q10_yr, 1) : "—",
+    });
+  } else if (live && live.cota_m != null) {
+    const dbf = Number(meta.bankfull_depth_m || 2.5);
+    badge.title = t("hydro.sevTipStage", {
+      cota: fmtNum(live.cota_m, 2),
+      dbf: fmtNum(dbf, 1),
+      dbf14: fmtNum(dbf * 1.4, 1),
+    });
+  } else {
+    badge.title = t("hydro.sevTipOffline");
+  }
 
   const peakBadge = document.getElementById("forecast-peak-badge");
   if (peakBadge) {
@@ -2068,16 +2105,16 @@ function renderHydrographAndBaselines(detail) {
 
   const liveQ = live?.vazao_m3s;
   const thresholds = [
-    { key: "hydro.q50", val: stats.q50, isMedian: true },
-    { key: "hydro.q90", val: stats.q90, isMedian: false },
-    { key: "hydro.qbf", val: stats.q_bankfull, isMedian: false },
-    { key: "hydro.q10", val: stats.q10_yr, isMedian: false },
+    { key: "hydro.q50", tipKey: "hydro.q50Tip", val: stats.q50, isMedian: true },
+    { key: "hydro.q90", tipKey: "hydro.q90Tip", val: stats.q90, isMedian: false },
+    { key: "hydro.qbf", tipKey: "hydro.qbfTip", val: stats.q_bankfull, isMedian: false },
+    { key: "hydro.q10", tipKey: "hydro.q10Tip", val: stats.q10_yr, isMedian: false },
   ];
   document.getElementById("baseline-meter").innerHTML = thresholds
     .map((th) => {
       const exceeded = !th.isMedian && liveQ != null && th.val != null && liveQ >= th.val;
       return `
-        <div class="base-chip${exceeded ? " exceeded" : ""}">
+        <div class="base-chip${exceeded ? " exceeded" : ""}" title="${escapeHtml(t(th.tipKey))}">
           <span>${escapeHtml(t(th.key))}</span>
           <strong>${th.val != null ? `${fmtNum(th.val, 1)} m³/s` : "—"}</strong>
         </div>
