@@ -11,7 +11,7 @@ Interactive flood monitoring, 7-day forecasting, and inundation mapping web appl
   - **Forecast Peak Simulator:** One-click **`7d Peak (~X.X m)`** preview moves the HAND water-level slider directly to the predicted 7-day crest to inspect forecasted flooded area and population at risk.
 - **Automated ANA Telemetry & Daily GloFAS Crons:**
   - `*/30 * * * *`: Authenticates with ANA OAuth using Worker Secrets, polls active telemetric gauges (`HidroinfoanaSerieTelemetricaAdotada/v2`), and writes `live/snapshot.json` + pre-built `live/overview.json` to **Cloudflare R2**.
-  - `0 9 * * *`: Fetches daily 7-day ensemble river discharge forecasts for all 897 catchments from **Open-Meteo Flood API (GloFAS v4)** in ~18 batched requests, persists `live/forecasts.json` to R2, and dynamically anchors forecasts to live ANA discharge when available.
+  - `5 9 * * *` & `10 9 * * *`: Fetches daily 7-day ensemble river discharge forecasts for all 897 catchments from **Open-Meteo Flood API (GloFAS v4)** across two staggered shards (~450 snapped river-channel coordinates each, staying safely below Open-Meteo's 600 calls/min free rate limit), merges `live/forecasts.json` in R2, and dynamically anchors forecasts to live ANA discharge when available.
 - **Zero-Dependency Python Worker & Precomputed R2 HAND Grids:** All 897 catchments' 30 m DEM / HAND grids are precomputed offline (`scripts/precompute_hand.py` + `scripts/hand_engine.py`) and served directly from **Cloudflare R2** (`cache/hand/{gauge_id}_v2.json`) with exact resolution-aware **WorldPop 2025 × HAND** population exposure curves — keeping the deployed Worker pure Python stdlib (< 50 KB) with near-instant cold starts and full Free-tier compatibility.
 - **Interactive Valley Cross-Section (A–A′), Hover Tooltips & Stage Simulator:** Drag endpoints **A** and **A′** on the Leaflet map to slice terrain and water depth across any valley, hover/scrub either chart for exact distance/depth or timestamp/flow/rain readouts, simulate water levels (`km²`, `%`, and estimated **WorldPop 2025** population at risk), inspect official station pages via direct **ANA HidroWeb** links, and share direct URLs (`?basin=...&level=...&filter=...`).
 - **Edge Static Assets, Auto-Refresh & Bilingual UI:** Frontend assets and simplified GeoJSON are served directly from Cloudflare's edge CDN (`public/_headers`); the dashboard auto-refreshes every 5 minutes (with a 90-minute staleness indicator and unified Brasília `BRT` timestamps) and ships with a plain-language **`pt-BR` (default) / `en`** UI plus a native **Info** methodology modal.
@@ -42,6 +42,7 @@ brazil-flood-map/
 │   ├── hand_engine.py          # Offline 30 m Terrarium DEM -> D8 -> HAND engine (NumPy + Pillow)
 │   ├── prepare_data.py         # Offline CAMELS-BR v1.2 + WorldPop preprocessing -> public/data/
 │   ├── fetch_ana_live.py       # Optional offline CLI to refresh public/data/live_snapshot.json
+│   ├── calibrate_glofas.py     # Offline 3x3 GloFAS 0.05° river-channel coordinate calibration
 │   └── precompute_hand.py      # Offline HAND precomputation & Cloudflare R2 batch uploader
 ├── input-data/                 # (Git-ignored) Raw CAMELS-BR v1.2 + WorldPop 2025 GeoTIFF
 ├── cache/                      # (Git-ignored) Local boundaries, Terrarium tiles & HAND cache
@@ -79,8 +80,9 @@ To trigger the Cron jobs locally while `pywrangler dev --test-scheduled` is runn
 # ANA live telemetry refresh (every 30 min)
 curl "http://localhost:8787/cdn-cgi/local/scheduled?cron=*/30+*+*+*+*"
 
-# Open-Meteo GloFAS 7-day forecast refresh (daily 09:00 UTC)
-curl "http://localhost:8787/cdn-cgi/local/scheduled?cron=0+9+*+*+*"
+# Open-Meteo GloFAS 7-day forecast refresh (daily 09:05 & 09:10 UTC shards)
+curl "http://localhost:8787/cdn-cgi/local/scheduled?cron=5+9+*+*+*"
+curl "http://localhost:8787/cdn-cgi/local/scheduled?cron=10+9+*+*+*"
 ```
 
 ### 3. Provision R2 Bucket, Secrets & Deploy

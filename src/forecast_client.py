@@ -20,6 +20,15 @@ FORECAST_DAYS = 8  # Day 0 (today baseline) + next 7 days
 GLOFAS_DAILY_VARS = "river_discharge,river_discharge_min,river_discharge_max"
 
 
+def get_glofas_coords(meta: dict[str, Any]) -> tuple[float, float] | None:
+    """Return calibrated GloFAS river-channel (lat, lon) if present, else raw gauge coordinates."""
+    lat = meta.get("glofas_lat") if meta.get("glofas_lat") is not None else meta.get("gauge_lat")
+    lon = meta.get("glofas_lon") if meta.get("glofas_lon") is not None else meta.get("gauge_lon")
+    if lat is None or lon is None:
+        return None
+    return float(lat), float(lon)
+
+
 def _safe_float(val: Any) -> float | None:
     if val is None:
         return None
@@ -67,7 +76,7 @@ def _extract_raw_station_entry(item: dict[str, Any]) -> dict[str, Any] | None:
 async def _fetch_glofas_batch(
     sem: asyncio.Semaphore,
     batch: list[tuple[str, float, float]],
-) -> dict[str, dict[str, Any]]:
+) -> tuple[dict[str, dict[str, Any]], int | str]:
     """Fetch a batch of up to 50 coordinates from Open-Meteo GloFAS v4."""
     from workers import fetch
 
@@ -83,25 +92,34 @@ async def _fetch_glofas_batch(
     )
     url = f"{GLOFAS_API_URL}?{qs}"
     headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
+    last_status: int | str = "error"
 
     async with sem:
         for attempt in range(2):
-            resp = await fetch(url, headers=headers)
-            if resp.status == 200:
-                payload = json.loads(await resp.text())
-                items = payload if isinstance(payload, list) else [payload]
-                out: dict[str, dict[str, Any]] = {}
-                for (gid, _, _), item in zip(batch, items):
-                    if isinstance(item, dict):
-                        entry = _extract_raw_station_entry(item)
-                        if entry is not None:
-                            out[gid] = entry
-                return out
-            if resp.status in (429, 500, 502, 503, 504) and attempt == 0:
-                await asyncio.sleep(1.0)
-                continue
-            break
-    return {}
+            try:
+                resp = await fetch(url, headers=headers)
+                last_status = resp.status
+                if resp.status == 200:
+                    payload = json.loads(await resp.text())
+                    items = payload if isinstance(payload, list) else [payload]
+                    out: dict[str, dict[str, Any]] = {}
+                    for (gid, _, _), item in zip(batch, items):
+                        if isinstance(item, dict):
+                            entry = _extract_raw_station_entry(item)
+                            if entry is not None:
+                                out[gid] = entry
+                    return out, 200
+                if resp.status in (429, 500, 502, 503, 504) and attempt == 0:
+                    await asyncio.sleep(2.5)
+                    continue
+                break
+            except Exception:
+                last_status = "exception"
+                if attempt == 0:
+                    await asyncio.sleep(1.5)
+                    continue
+                break
+    return {}, last_status
 
 
 async def fetch_single_station_glofas(
@@ -110,7 +128,7 @@ async def fetch_single_station_glofas(
     """On-demand single-station GloFAS fallback before the first daily Cron populates R2."""
     sem = asyncio.Semaphore(1)
     try:
-        res = await _fetch_glofas_batch(sem, [(gid, lat, lon)])
+        res, _ = await _fetch_glofas_batch(sem, [(gid, lat, lon)])
         return res.get(gid)
     except Exception:
         return None
@@ -118,37 +136,69 @@ async def fetch_single_station_glofas(
 
 async def refresh_glofas_forecasts(
     metadata: dict[str, dict[str, Any]],
+    *,
+    part: int = 1,
+    total_parts: int = 1,
+    prev_forecasts: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Fetch 7-day GloFAS v4 forecasts for all catchments in ~18 batched requests."""
+    """
+    Fetch 7-day GloFAS v4 forecasts for a shard (`part` of `total_parts`) of all
+    catchments, merging into `prev_forecasts` so staggered Cron triggers stay
+    safely under Open-Meteo's 600 calls/minute free rate limit.
+    """
     t0 = time.monotonic()
-    coords = [
-        (gid, float(m["gauge_lat"]), float(m["gauge_lon"]))
-        for gid, m in sorted(metadata.items())
-        if m.get("gauge_lat") is not None and m.get("gauge_lon") is not None
-    ]
+    all_coords: list[tuple[str, float, float]] = []
+    for gid, m in sorted(metadata.items()):
+        c = get_glofas_coords(m)
+        if c is not None:
+            all_coords.append((gid, c[0], c[1]))
+
+    n_total = len(all_coords)
+    parts = max(1, int(total_parts))
+    idx_part = max(1, min(parts, int(part)))
+    start_idx = (n_total * (idx_part - 1)) // parts
+    end_idx = (n_total * idx_part) // parts
+    slice_coords = all_coords[start_idx:end_idx]
+
     batches = [
-        coords[i : i + FORECAST_BATCH_SIZE]
-        for i in range(0, len(coords), FORECAST_BATCH_SIZE)
+        slice_coords[i : i + FORECAST_BATCH_SIZE]
+        for i in range(0, len(slice_coords), FORECAST_BATCH_SIZE)
     ]
-    sem = asyncio.Semaphore(4)
+    sem = asyncio.Semaphore(3)
     results = await asyncio.gather(*(_fetch_glofas_batch(sem, b) for b in batches))
 
-    stations: dict[str, dict[str, Any]] = {}
+    fresh_stations: dict[str, dict[str, Any]] = {}
     failed_batches = 0
-    for batch_res in results:
+    status_counts: dict[str, int] = {}
+    for batch_res, status in results:
+        st_key = str(status)
+        status_counts[st_key] = status_counts.get(st_key, 0) + 1
         if not batch_res:
             failed_batches += 1
         else:
-            stations.update(batch_res)
+            fresh_stations.update(batch_res)
+
+    merged_stations: dict[str, dict[str, Any]] = {}
+    prev_map = (prev_forecasts or {}).get("stations")
+    if isinstance(prev_map, dict):
+        for gid, entry in prev_map.items():
+            if gid in metadata and isinstance(entry, dict):
+                merged_stations[gid] = entry
+    merged_stations.update(fresh_stations)
 
     return {
         "fetched_at_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "source": "open-meteo-glofas-v4",
+        "part": idx_part,
+        "total_parts": parts,
+        "slice_size": len(slice_coords),
+        "slice_fetched": len(fresh_stations),
         "requests_made": len(batches),
         "failed_batches": failed_batches,
-        "stations_count": len(stations),
+        "status_counts": status_counts,
+        "stations_count": len(merged_stations),
         "elapsed_seconds": round(time.monotonic() - t0, 2),
-        "stations": stations,
+        "stations": merged_stations,
     }
 
 
@@ -156,6 +206,8 @@ def build_station_forecast(
     raw_fc: dict[str, Any] | None,
     meta: dict[str, Any],
     live: dict[str, Any] | None,
+    *,
+    target_dates: list[str] | None = None,
 ) -> dict[str, Any] | None:
     """
     Build a UI-ready 7-day forecast for one station, anchoring GloFAS to live ANA
@@ -223,17 +275,36 @@ def build_station_forecast(
     horizon = days[1:] if len(days) > 1 else days
     sev_char = {"normal": "n", "attention": "a", "flood": "f", "severe": "s"}
     day_codes: list[str] = []
+    code_by_date: dict[str, str] = {}
     peak_day = horizon[0]
     peak_q = -1.0
     peak_flood: dict[str, Any] | None = None
     for d in horizon:
         q_val = float(d["q"])
         fl = classify_flood(q_val, None, None, meta)
-        day_codes.append(sev_char.get(fl["severity"], "n"))
+        code = sev_char.get(fl["severity"], "n")
+        day_codes.append(code)
+        code_by_date[d["d"]] = code
         if q_val > peak_q:
             peak_q = q_val
             peak_day = d
             peak_flood = fl
+
+    # Align compact severity string to the overview's calendar dates if a shard was carried forward
+    if target_dates:
+        aligned_codes: list[str] = []
+        matched = 0
+        fallback_code = day_codes[-1] if day_codes else "n"
+        for td in target_dates:
+            if td in code_by_date:
+                aligned_codes.append(code_by_date[td])
+                fallback_code = code_by_date[td]
+                matched += 1
+            else:
+                aligned_codes.append(fallback_code)
+        day_severities = "".join(aligned_codes) if matched >= 4 else ""
+    else:
+        day_severities = "".join(day_codes)
 
     assert peak_flood is not None
     return {
@@ -245,6 +316,6 @@ def build_station_forecast(
         "peak_severity": peak_flood["severity"],
         "peak_severity_rank": peak_flood["severity_rank"],
         "peak_return_period_label": peak_flood["return_period_label"],
-        "day_severities": "".join(day_codes),
+        "day_severities": day_severities,
         "days": days,
     }

@@ -263,8 +263,9 @@ def build_overview_payload(
     for raw_fc in fc_stations.values():
         t_list = raw_fc.get("t") if isinstance(raw_fc, dict) else None
         if isinstance(t_list, list) and len(t_list) >= 2:
-            forecast_dates = [str(d) for d in t_list[1:8]]
-            break
+            cand = [str(d) for d in t_list[1:8]]
+            if not forecast_dates or (cand and cand[0] > forecast_dates[0]):
+                forecast_dates = cand
     keyed_rows: list[tuple[tuple[int, float, float], dict[str, Any]]] = []
 
     for gid, meta in metadata.items():
@@ -285,7 +286,7 @@ def build_overview_payload(
         fc_days: str | None = None
         raw_fc = fc_stations.get(gid)
         if raw_fc:
-            fc = build_station_forecast(raw_fc, meta, live)
+            fc = build_station_forecast(raw_fc, meta, live, target_dates=forecast_dates or None)
             if fc:
                 fc_days = fc.get("day_severities") or None
                 if fc["peak_severity"] in ("severe", "flood", "attention"):

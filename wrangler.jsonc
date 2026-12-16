@@ -21,11 +21,14 @@
       "bucket_name": "brazil-flood-map-data"
     }
   ],
-  // Automated ANA telemetry (every 30 min) + Open-Meteo GloFAS 7-day forecasts (daily 09:00 UTC)
+  // Automated ANA telemetry (every 30 min) + Open-Meteo GloFAS 7-day forecasts
+  // split across two staggered daily runs (09:05 & 09:10 UTC, ~450 coords each)
+  // to stay below Open-Meteo's 600 calls/min limit and avoid colliding with :00/:30 ANA runs
   "triggers": {
     "crons": [
       "*/30 * * * *",
-      "0 9 * * *"
+      "5 9 * * *",
+      "10 9 * * *"
     ]
   },
   // Non-secret runtime config; configure ANA_IDENTIFICADOR and ANA_SENHA via `wrangler secret put`

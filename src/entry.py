@@ -3,7 +3,7 @@ Cloudflare Python Worker entrypoint for Brazil Flood Map.
 - HTTP API (`fetch`): Read-only flood overview & precomputed R2 DEM/HAND detail endpoints.
 - Cron Trigger (`scheduled`):
     * `*/30 * * * *`: Automated ANA HidroWebService OAuth + live telemetry refresh into R2.
-    * `0 9 * * *`: Daily Open-Meteo GloFAS v4 7-day river discharge forecast refresh into R2.
+    * `5 9 * * *` & `10 9 * * *`: Staggered daily Open-Meteo GloFAS v4 7-day forecast refresh (2 shards of ~450 basins to stay under 600 calls/min).
 - Static Frontend (`ASSETS`): Served directly from ./public by Cloudflare Workers Static Assets.
 """
 
@@ -27,6 +27,7 @@ from ana_client import (
 from forecast_client import (
     build_station_forecast,
     fetch_single_station_glofas,
+    get_glofas_coords,
     refresh_glofas_forecasts,
 )
 
@@ -34,7 +35,10 @@ R2_LIVE_SNAPSHOT_KEY = "live/snapshot.json"
 R2_LIVE_OVERVIEW_KEY = "live/overview.json"
 R2_LIVE_FORECASTS_KEY = "live/forecasts.json"
 R2_HAND_KEY_TEMPLATE = "cache/hand/{gid}_v2.json"
-FORECAST_CRON_EXPR = "0 9 * * *"
+FORECAST_CRON_PARTS: dict[str, tuple[int, int]] = {
+    "5 9 * * *": (1, 2),
+    "10 9 * * *": (2, 2),
+}
 DETAIL_PATH_RE = re.compile(r"^/api/catchment/([0-9A-Za-z_-]+)/detail$")
 API_CACHE_CONTROL = "public, max-age=60, stale-while-revalidate=300"
 ISOLATE_LIVE_TTL_S = 60.0
@@ -282,9 +286,9 @@ class Default(WorkerEntrypoint):
             raw_fc = (forecasts or {}).get("stations", {}).get(gid)
             if raw_fc is None and forecasts is None:
                 # Cold-deploy fallback before first daily forecast Cron populates live/forecasts.json
-                raw_fc = await fetch_single_station_glofas(
-                    gid, float(meta["gauge_lat"]), float(meta["gauge_lon"])
-                )
+                fc_coords = get_glofas_coords(meta)
+                if fc_coords is not None:
+                    raw_fc = await fetch_single_station_glofas(gid, fc_coords[0], fc_coords[1])
             station_fc = build_station_forecast(raw_fc, meta, live)
 
             envelope = json.dumps(
@@ -318,15 +322,22 @@ class Default(WorkerEntrypoint):
         if bucket is None:
             raise RuntimeError("Missing R2 binding FLOOD_DATA")
 
-        if cron_expr == FORECAST_CRON_EXPR:
-            _log("info", "glofas_cron_started", cron=cron_expr)
+        if cron_expr in FORECAST_CRON_PARTS:
+            part, total_parts = FORECAST_CRON_PARTS[cron_expr]
+            _log("info", "glofas_cron_started", cron=cron_expr, part=part, total_parts=total_parts)
             try:
-                metadata, station_info, (snapshot, _) = await asyncio.gather(
+                metadata, station_info, (snapshot, _), prev_forecasts = await asyncio.gather(
                     _load_metadata(runtime_env),
                     _load_station_info(runtime_env),
                     _load_live_snapshot(runtime_env, bypass_cache=True),
+                    _load_forecasts(runtime_env, bypass_cache=True),
                 )
-                forecasts = await refresh_glofas_forecasts(metadata)
+                forecasts = await refresh_glofas_forecasts(
+                    metadata,
+                    part=part,
+                    total_parts=total_parts,
+                    prev_forecasts=prev_forecasts,
+                )
                 overview_payload = build_overview_payload(
                     metadata, station_info, snapshot, forecasts
                 )
@@ -344,13 +355,18 @@ class Default(WorkerEntrypoint):
                     "info",
                     "glofas_cron_completed",
                     cron=cron_expr,
+                    part=forecasts["part"],
+                    total_parts=forecasts["total_parts"],
+                    slice_size=forecasts["slice_size"],
+                    slice_fetched=forecasts["slice_fetched"],
                     requests_made=forecasts["requests_made"],
                     failed_batches=forecasts["failed_batches"],
+                    status_counts=forecasts["status_counts"],
                     stations_count=forecasts["stations_count"],
                     elapsed_seconds=forecasts["elapsed_seconds"],
                 )
             except Exception as exc:
-                _log("error", "glofas_cron_failed", cron=cron_expr, error=str(exc))
+                _log("error", "glofas_cron_failed", cron=cron_expr, part=part, error=str(exc))
                 raise
             return
 

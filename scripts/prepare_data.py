@@ -24,6 +24,7 @@ INPUT_DIR = ROOT / "input-data"
 DATA_DIR = ROOT / "public" / "data"
 BOUNDARIES_DIR = ROOT / "cache" / "boundaries"
 HAND_CACHE_DIR = ROOT / "cache" / "hand"
+GLOFAS_SNAP_PATH = ROOT / "cache" / "glofas_snapping.json"
 POP_TIF_PATH = INPUT_DIR / "population" / "bra_pop_2025_CN_1km_R2025A_UA_v1.tif"
 POP_HAND_THRESHOLDS_M = [0.0, 0.5, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 15.0, 18.0, 25.0]
 DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -317,6 +318,28 @@ def main() -> None:
     worldpop = load_worldpop_raster(POP_TIF_PATH)
     hand_curve_count = 0
 
+    # Preserve calibrated GloFAS river-channel coordinates across rebuilds
+    glofas_snaps: dict[str, tuple[float, float]] = {}
+    meta_existing = DATA_DIR / "catchments_metadata.json"
+    if meta_existing.exists():
+        try:
+            prev_meta = json.loads(meta_existing.read_text(encoding="utf-8"))
+            for pgid, pm in prev_meta.items():
+                if pm.get("glofas_lat") is not None and pm.get("glofas_lon") is not None:
+                    glofas_snaps[str(pgid)] = (float(pm["glofas_lat"]), float(pm["glofas_lon"]))
+        except Exception:
+            pass
+    if GLOFAS_SNAP_PATH.exists():
+        try:
+            snap_doc = json.loads(GLOFAS_SNAP_PATH.read_text(encoding="utf-8"))
+            for pgid, sp in (snap_doc.get("stations") or {}).items():
+                if sp.get("glofas_lat") is not None and sp.get("glofas_lon") is not None:
+                    glofas_snaps[str(pgid)] = (float(sp["glofas_lat"]), float(sp["glofas_lon"]))
+        except Exception:
+            pass
+    if glofas_snaps:
+        print(f"Loaded {len(glofas_snaps)} calibrated GloFAS river-channel coordinate overrides")
+
     metadata: dict[str, dict[str, Any]] = {}
     features: list[dict[str, Any]] = []
 
@@ -386,6 +409,9 @@ def main() -> None:
             "bbox": [round(minx, 4), round(miny, 4), round(maxx, 4), round(maxy, 4)],
             "stats": sf_stats,
         }
+        if gid in glofas_snaps:
+            meta["glofas_lat"] = round(glofas_snaps[gid][0], 4)
+            meta["glofas_lon"] = round(glofas_snaps[gid][1], 4)
         metadata[gid] = meta
 
         # Crisp per-catchment boundary GeoJSON for Cloudflare Worker HAND computation
