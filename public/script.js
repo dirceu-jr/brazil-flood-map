@@ -281,16 +281,31 @@ function bindUI() {
   hySvg.addEventListener("pointerleave", hideHydrographHover);
   hySvg.addEventListener("pointercancel", hideHydrographHover);
 
-  // All Brazil overview button + topbar brand home link
+  // All Brazil overview button (preserves filter/day) + topbar brand home link (full reset to /)
   const goToBrazilOverview = () => {
     clearSelectedBasinView({ syncUrl: true });
+    map.flyToBounds(BRAZIL_BOUNDS, { padding: [18, 18], duration: 0.9 });
+  };
+  const resetToHome = () => {
+    stopForecastPlayback();
+    STATE.forecastDayOffset = 0;
+    STATE.searchQuery = "";
+    const searchEl = document.getElementById("basin-search");
+    if (searchEl) searchEl.value = "";
+    applyFilterUI("live");
+    clearSelectedBasinView({ syncUrl: false });
+    updateHeaderKPIs();
+    renderPlaybackBar();
+    renderOverviewLayers();
+    renderBasinList();
+    syncUrlState({ push: true });
     map.flyToBounds(BRAZIL_BOUNDS, { padding: [18, 18], duration: 0.9 });
   };
   document.getElementById("btn-overview").addEventListener("click", goToBrazilOverview);
   document.getElementById("brand-home-link").addEventListener("click", (e) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
-    goToBrazilOverview();
+    resetToHome();
   });
 
   // Basemap switcher
