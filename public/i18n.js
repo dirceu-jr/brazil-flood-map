@@ -86,6 +86,7 @@ const TRANSLATIONS = {
     "playback.playAria": "Reproduzir previsão de 7 dias",
     "playback.pauseAria": "Pausar previsão de 7 dias",
     "playback.today": "Hoje",
+    "playback.forecastLabel": "Previsão",
 
     "cs.title": "Perfil Transversal do Vale (A–A′)",
     "cs.dragHint": "Arraste os pontos A / A′ no mapa para reposicionar",
@@ -270,6 +271,7 @@ const TRANSLATIONS = {
     "playback.playAria": "Play 7-day forecast",
     "playback.pauseAria": "Pause 7-day forecast",
     "playback.today": "Today",
+    "playback.forecastLabel": "Forecast",
 
     "cs.title": "Valley Cross-Section (A–A′)",
     "cs.dragHint": "Drag A / A′ handles on the map to relocate",

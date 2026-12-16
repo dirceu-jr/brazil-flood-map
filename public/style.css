@@ -724,6 +724,30 @@ img {
   color: #ffffff;
 }
 
+.playback-divider {
+  inline-size: 1px;
+  block-size: 14px;
+  background: var(--border-subtle);
+  margin-inline: 3px;
+  flex: none;
+}
+
+.playback-forecast-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #6d28d9;
+  padding-inline: 2px 3px;
+  white-space: nowrap;
+  flex: none;
+  user-select: none;
+}
+
+@media (max-width: 640px) {
+  .playback-forecast-label {
+    display: none;
+  }
+}
+
 .playback-date-label {
   font-family: var(--font-mono);
   font-size: 10.5px;

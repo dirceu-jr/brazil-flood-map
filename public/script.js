@@ -680,6 +680,18 @@ function renderPlaybackBar() {
 
   const frag = document.createDocumentFragment();
   for (let i = 0; i <= dates.length; i++) {
+    if (i === 1) {
+      const divider = document.createElement("span");
+      divider.className = "playback-divider";
+      divider.setAttribute("aria-hidden", "true");
+      frag.appendChild(divider);
+
+      const fcLbl = document.createElement("span");
+      fcLbl.className = "playback-forecast-label";
+      fcLbl.setAttribute("aria-hidden", "true");
+      fcLbl.textContent = t("playback.forecastLabel");
+      frag.appendChild(fcLbl);
+    }
     const b = document.createElement("button");
     b.type = "button";
     b.className = `playback-day-btn${i > 0 ? " is-forecast" : ""}`;
