@@ -379,31 +379,34 @@
 
       <div class="info-dialog-body">
         <p class="info-disclaimer" data-i18n="info.disclaimer">
-          Aviso: esta é uma estimativa topográfica e hidrológica informativa. Não substitui alertas oficiais da Defesa Civil, CEMADEN, ANA ou Serviço Geológico do Brasil (SGB).
+          Aviso: ferramenta exploratória e informativa. As manchas e níveis exibidos são estimativas topográficas e hidrológicas — não representam áreas efetivamente inundadas em campo nem substituem alertas oficiais da Defesa Civil, CEMADEN, ANA ou Serviço Geológico do Brasil (SGB).
         </p>
 
-        <dl class="info-list">
-          <div class="info-item">
-            <dt data-i18n="info.camelsTitle">Bacias e Referências Históricas (CAMELS-BR)</dt>
-            <dd data-i18n="info.camelsDesc">897 bacias hidrográficas brasileiras com séries históricas diárias de vazão usadas para calcular os percentis estatísticos (P50, P90, P95) e os períodos de retorno de cheia (2, 5 e 10 anos).</dd>
-          </div>
-          <div class="info-item">
-            <dt data-i18n="info.anaTitle">Telemetria ao Vivo (ANA)</dt>
-            <dd data-i18n="info.anaDesc">Leituras de cota, vazão e chuva das últimas 48h coletadas automaticamente a cada 30 minutos via ANA HidroWebService. Todos os horários são exibidos no horário de Brasília (BRT).</dd>
-          </div>
-          <div class="info-item">
-            <dt data-i18n="info.handTitle">Modelo de Inundação (DEM / HAND ~30 m)</dt>
-            <dd data-i18n="info.handDesc">Relevo derivado de tiles AWS Terrarium (~30 m) processado com drenagem D8 e algoritmo HAND (Height Above Nearest Drainage) para estimar a mancha de inundação e o perfil do vale (A–A′).</dd>
-          </div>
-          <div class="info-item">
-            <dt data-i18n="info.popTitle">População Estimada em Risco (WorldPop 2025)</dt>
-            <dd data-i18n="info.popDesc">Grade populacional restrita de 1 km combinada com a elevação HAND para estimar moradores potencialmente expostos no nível observado ou simulado.</dd>
-          </div>
-          <div class="info-item">
-            <dt data-i18n="info.forecastTitle">Previsão Hidrológica de 7 Dias (Open-Meteo / GloFAS v4)</dt>
-            <dd data-i18n="info.forecastDesc">Previsão diária por conjunto (faixa mínima–máxima) em grade de ~5 km atualizada diariamente. Quando há telemetria ANA ativa, a curva é ancorada à vazão observada mais recente. Dados sob licença CC BY 4.0.</dd>
-          </div>
-        </dl>
+        <section class="info-section" aria-labelledby="info-sources-title">
+          <h3 id="info-sources-title" class="info-section-title" data-i18n="info.sourcesTitle">Fontes de Dados</h3>
+          <dl class="info-list">
+            <div class="info-item">
+              <dt data-i18n="info.camelsTitle">Bacias e Referências Históricas (CAMELS-BR v1.2)</dt>
+              <dd data-i18n="info.camelsDesc">897 bacias brasileiras com séries diárias históricas usadas para calcular percentis estatísticos (P50, P90, P95) e cheias de 2, 5 e 10 anos (CC BY 4.0).</dd>
+            </div>
+            <div class="info-item">
+              <dt data-i18n="info.anaTitle">Telemetria em Tempo Real (ANA HidroWebService)</dt>
+              <dd data-i18n="info.anaDesc">Leituras de cota, vazão e chuva das últimas 48 h coletadas a cada 30 minutos; todos os horários em Brasília (BRT).</dd>
+            </div>
+            <div class="info-item">
+              <dt data-i18n="info.handTitle">Relevo e Modelo Topográfico (HAND / AWS Terrarium)</dt>
+              <dd data-i18n="info.handDesc">Elevação SRTM/Terrarium (~30 m) processada com drenagem D8 e HAND (Height Above Nearest Drainage) para estimar áreas potencialmente alagáveis e o perfil do vale (A–A′).</dd>
+            </div>
+            <div class="info-item">
+              <dt data-i18n="info.popTitle">População Potencialmente Exposta (WorldPop 2025)</dt>
+              <dd data-i18n="info.popDesc">Grade demográfica restrita de ~1 km combinada ao HAND para estimar moradores na área alagável (CC BY 4.0).</dd>
+            </div>
+            <div class="info-item">
+              <dt data-i18n="info.forecastTitle">Previsão Hidrológica 7 Dias (Open-Meteo / GloFAS v4)</dt>
+              <dd data-i18n="info.forecastDesc">Previsão diária por conjunto (faixa mín.–máx.) atualizada diariamente e ancorada à vazão observada da ANA quando disponível (CC BY 4.0).</dd>
+            </div>
+          </dl>
+        </section>
 
         <section id="info-limitations" class="info-limitations" aria-labelledby="info-lim-title">
           <h3 id="info-lim-title" data-i18n="info.limTitle">Limitações Metodológicas e Precisão</h3>

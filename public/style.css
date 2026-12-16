@@ -1653,6 +1653,19 @@ html:has(dialog.info-dialog:modal) {
   border-radius: 4px;
 }
 
+.info-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.info-section-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
 .info-list {
   margin: 0;
   display: flex;
