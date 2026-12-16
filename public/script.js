@@ -243,19 +243,26 @@ function bindUI() {
   });
 
   // Info & Classification Criteria modals (<dialog>)
-  const bindDialog = (dialogId, openBtnIds, closeBtnIds) => {
+  const bindDialog = (dialogId, openTriggers, closeBtnIds) => {
     const dialog = document.getElementById(dialogId);
     if (!dialog) return;
-    const openDialog = () => {
+    const openDialog = (scrollTargetId = null) => {
       if (!dialog.open) dialog.showModal();
       const body = dialog.querySelector(".info-dialog-body");
-      if (body) body.scrollTop = 0;
+      const target = scrollTargetId ? document.getElementById(scrollTargetId) : null;
+      if (target) {
+        target.scrollIntoView({ behavior: "smooth", block: "start" });
+      } else if (body) {
+        body.scrollTop = 0;
+      }
     };
     const closeDialog = () => {
       if (dialog.open) dialog.close();
     };
-    for (const id of openBtnIds) {
-      document.getElementById(id)?.addEventListener("click", openDialog);
+    for (const trig of openTriggers) {
+      const id = typeof trig === "string" ? trig : trig.id;
+      const scrollTo = typeof trig === "string" ? null : trig.scrollTo || null;
+      document.getElementById(id)?.addEventListener("click", () => openDialog(scrollTo));
     }
     for (const id of closeBtnIds) {
       document.getElementById(id)?.addEventListener("click", closeDialog);
@@ -265,7 +272,11 @@ function bindUI() {
       if (e.target === dialog) closeDialog();
     });
   };
-  bindDialog("info-dialog", ["btn-info-modal", "hand-estimate-pill"], ["btn-info-close", "btn-info-ok"]);
+  bindDialog(
+    "info-dialog",
+    ["btn-info-modal", { id: "hand-estimate-pill", scrollTo: "info-limitations" }],
+    ["btn-info-close", "btn-info-ok"]
+  );
   bindDialog(
     "criteria-dialog",
     ["btn-criteria-modal", "btn-classification-help"],
@@ -982,6 +993,14 @@ function updateSelectedBasinStaticLabels(detail) {
   document.getElementById("legend-bankfull-label").textContent = t("map.legend.gaugeBankfull", {
     m: fmtNum(bankfull, 1),
   });
+  const estPill = document.getElementById("hand-estimate-pill");
+  if (estPill) {
+    const px = detail.hand?.pixel_size_m;
+    estPill.title =
+      px != null
+        ? t("map.estimateNoteWithPx", { px: fmtNum(px, 0) })
+        : t("map.estimateNoteTitle");
+  }
 }
 
 async function selectBasin(gaugeId, { initialLevel = null, pushHistory = true } = {}) {
@@ -1134,7 +1153,11 @@ function clearSelectedBasinView({ syncUrl = false } = {}) {
   refreshOverviewLayerStyles();
   highlightActiveListItem();
   document.getElementById("btn-fit-basin").hidden = true;
-  document.getElementById("hand-estimate-pill").hidden = true;
+  const estPill = document.getElementById("hand-estimate-pill");
+  if (estPill) {
+    estPill.hidden = true;
+    estPill.title = t("map.estimateNoteTitle");
+  }
   document.getElementById("map-basin-subtitle").textContent = t("map.selectPrompt");
   const areaBadge = document.getElementById("map-area-badge");
   areaBadge.textContent = "";

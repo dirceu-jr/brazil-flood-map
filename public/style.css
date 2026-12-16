@@ -1563,7 +1563,8 @@ html:has(dialog.info-dialog:modal) {
   cursor: help;
 }
 
-.info-classification {
+.info-classification,
+.info-limitations {
   background: var(--bg-plot);
   border: 1px solid #e5e7eb;
   border-radius: 12px;
@@ -1573,7 +1574,8 @@ html:has(dialog.info-dialog:modal) {
   gap: 10px;
 }
 
-.info-classification h3 {
+.info-classification h3,
+.info-limitations h3 {
   margin: 0;
   font-size: 13px;
   font-weight: 700;
