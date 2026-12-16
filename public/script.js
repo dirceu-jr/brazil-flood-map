@@ -647,8 +647,8 @@ function stopForecastPlayback({ syncUrl = false } = {}) {
     btn.setAttribute("aria-pressed", "false");
     btn.setAttribute("aria-label", t("playback.playAria"));
   }
-  if (playIcon) playIcon.hidden = false;
-  if (pauseIcon) pauseIcon.hidden = true;
+  if (playIcon) playIcon.toggleAttribute("hidden", false);
+  if (pauseIcon) pauseIcon.toggleAttribute("hidden", true);
   if (syncUrl && wasPlaying) {
     syncUrlState({ push: false });
   }
@@ -668,8 +668,8 @@ function toggleForecastPlayback() {
     btn.setAttribute("aria-pressed", "true");
     btn.setAttribute("aria-label", t("playback.pauseAria"));
   }
-  if (playIcon) playIcon.hidden = true;
-  if (pauseIcon) pauseIcon.hidden = false;
+  if (playIcon) playIcon.toggleAttribute("hidden", true);
+  if (pauseIcon) pauseIcon.toggleAttribute("hidden", false);
 
   const maxDay = dates.length;
   setForecastDayOffset((STATE.forecastDayOffset + 1) % (maxDay + 1), { syncUrl: false });
