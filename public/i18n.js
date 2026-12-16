@@ -221,7 +221,8 @@ const TRANSLATIONS = {
     "info.popDesc": "Grade populacional restrita de 1 km combinada com a elevação HAND para estimar moradores potencialmente expostos no nível observado ou simulado.",
     "info.forecastTitle": "Previsão Hidrológica de 7 Dias (Open-Meteo / GloFAS v4)",
     "info.forecastDesc": "Previsão diária por conjunto (faixa mínima–máxima) em grade de ~5 km atualizada diariamente. Quando há telemetria ANA ativa, a curva é ancorada à vazão observada mais recente. Dados sob licença CC BY 4.0.",
-    "info.disclaimer": "Aviso: os limiares acima são critérios estatísticos padronizados com base em séries históricas e não substituem cotas locais oficiais de atenção, alerta ou inundação da Defesa Civil, CEMADEN, ANA ou Serviço Geológico do Brasil (SGB).",
+    "info.disclaimer": "Aviso: esta é uma estimativa topográfica e hidrológica informativa. Não substitui alertas oficiais da Defesa Civil, CEMADEN, ANA ou Serviço Geológico do Brasil (SGB).",
+    "info.criteriaDisclaimer": "Aviso: os limiares acima são critérios estatísticos padronizados com base em séries históricas e não substituem cotas locais oficiais de atenção, alerta ou inundação da Defesa Civil, CEMADEN, ANA ou Serviço Geológico do Brasil (SGB).",
   },
 
   en: {
@@ -442,7 +443,8 @@ const TRANSLATIONS = {
     "info.popDesc": "1 km constrained population grid combined with the HAND elevation surface to estimate residents potentially exposed at observed or simulated water levels.",
     "info.forecastTitle": "7-Day Hydrological Forecast (Open-Meteo / GloFAS v4)",
     "info.forecastDesc": "Daily ensemble river discharge forecast (min–max spread) on a ~5 km grid updated daily. When live ANA telemetry is available, the curve is anchored to the latest observed discharge. Data licensed under CC BY 4.0.",
-    "info.disclaimer": "Disclaimer: these thresholds are standardized statistical criteria derived from historical records and do not replace official local flood warning levels issued by Defesa Civil, CEMADEN, ANA, or the Geological Survey of Brazil (SGB).",
+    "info.disclaimer": "Disclaimer: this is an informational topographic and hydrological estimate. It does not replace official warnings from Defesa Civil, CEMADEN, ANA, or the Geological Survey of Brazil (SGB).",
+    "info.criteriaDisclaimer": "Disclaimer: these thresholds are standardized statistical criteria derived from historical records and do not replace official local flood warning levels issued by Defesa Civil, CEMADEN, ANA, or the Geological Survey of Brazil (SGB).",
   },
 };
 
