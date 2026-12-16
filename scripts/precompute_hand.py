@@ -1,17 +1,14 @@
 """
 Offline HAND precomputation & Cloudflare R2 upload utility for all 897 CAMELS-BR basins.
-Computes HAND JSON packages locally using AWS Terrarium 30m tiles + cache/boundaries/*.json
-and writes compact JSON to cache/hand/{gauge_id}_v2.json.
+Computes HAND JSON packages locally using AWS Terrarium 30m tiles + catchment boundaries
+(uses crisp `cache/boundaries/*.json` when present, or falls back to the committed
+`public/data/catchments_simplified.geojson` on a fresh clone) and writes compact JSON to
+`cache/hand/{gauge_id}_v2.json`.
 
-After precomputing, run `python3 scripts/prepare_data.py` to populate exact WorldPop x HAND
-population curves (`pop_by_hand`) in `public/data/catchments_metadata.json`, and upload
-`cache/hand/*_v2.json` to R2 with `--upload-r2`.
-
-Usage:
-  python3 scripts/precompute_hand.py --all
-  python3 scripts/precompute_hand.py --live-only
-  python3 scripts/precompute_hand.py 64380000 58040000
-  python3 scripts/precompute_hand.py --upload-r2 --bucket brazil-flood-map-data
+Usage (with uv — no extra virtualenv setup required):
+  uv run --with numpy --with pillow --with requests python scripts/precompute_hand.py --all --workers 6 --upload-r2 --bucket brazil-flood-map-data
+  uv run --with numpy --with pillow --with requests python scripts/precompute_hand.py --upload-only --bucket brazil-flood-map-data
+  uv run --with numpy --with pillow --with requests python scripts/precompute_hand.py 64380000 58040000 --upload-r2 --local
 """
 
 from __future__ import annotations
@@ -164,12 +161,40 @@ def fetch_dem_local(
     return cropped, [south_lat, west_lon, north_lat, east_lon], pixel_size_m
 
 
-def _precompute_one(gid: str, meta: dict[str, Any], force: bool) -> tuple[str, str]:
+def _load_simplified_boundaries() -> dict[str, dict[str, Any]]:
+    geo_path = DATA_DIR / "catchments_simplified.geojson"
+    if not geo_path.exists():
+        return {}
+    fc = json.loads(geo_path.read_text(encoding="utf-8"))
+    out: dict[str, dict[str, Any]] = {}
+    for feat in fc.get("features") or []:
+        gid = str((feat.get("properties") or {}).get("gauge_id") or feat.get("id") or "")
+        geom = feat.get("geometry")
+        if gid and isinstance(geom, dict):
+            out[gid] = geom
+    return out
+
+
+def _precompute_one(
+    gid: str,
+    meta: dict[str, Any],
+    force: bool,
+    fallback_boundaries: dict[str, dict[str, Any]] | None = None,
+) -> tuple[str, str]:
     out_path = HAND_CACHE / f"{gid}_v2.json"
     if not force and out_path.exists() and out_path.stat().st_size > 100:
         return gid, "skipped"
 
-    boundary = json.loads((BOUNDARIES_DIR / f"{gid}.json").read_text(encoding="utf-8"))
+    crisp_path = BOUNDARIES_DIR / f"{gid}.json"
+    if crisp_path.exists():
+        boundary = json.loads(crisp_path.read_text(encoding="utf-8"))
+    elif fallback_boundaries and gid in fallback_boundaries:
+        boundary = fallback_boundaries[gid]
+    else:
+        raise FileNotFoundError(
+            f"Missing boundary for {gid} in {BOUNDARIES_DIR} and public/data/catchments_simplified.geojson"
+        )
+
     dem, bounds, pixel_size_m = fetch_dem_local(boundary, tile_workers=4)
     result = compute_hand_from_dem(
         gid, meta["gauge_lat"], meta["gauge_lon"], boundary, dem, bounds, pixel_size_m
@@ -200,6 +225,13 @@ def upload_hand_cache_to_r2(
         for gid in target_ids
         if (HAND_CACHE / f"{gid}_v2.json").exists()
     ]
+    if not files:
+        print(
+            f"No precomputed HAND files found in {HAND_CACHE}.\n"
+            f"Run precomputation first (remove --upload-only and pass --all --upload-r2).",
+            file=sys.stderr,
+        )
+        sys.exit(1)
     target_label = "remote" if remote else "local"
     print(f"Uploading {len(files)} HAND JSON file(s) to {target_label} R2 bucket '{bucket}' ({workers} workers)...")
     t0 = time.monotonic()
@@ -271,6 +303,15 @@ def main() -> None:
         target_ids = sorted(metadata.keys())
 
     if not args.upload_only:
+        missing_crisp = any(not (BOUNDARIES_DIR / f"{g}.json").exists() for g in target_ids)
+        fallback_boundaries: dict[str, dict[str, Any]] | None = None
+        if missing_crisp:
+            fallback_boundaries = _load_simplified_boundaries()
+            print(
+                "Note: cache/boundaries/ is incomplete; falling back to "
+                "public/data/catchments_simplified.geojson for missing boundaries."
+            )
+
         t0 = time.monotonic()
         computed = 0
         skipped = 0
@@ -281,7 +322,9 @@ def main() -> None:
         )
         with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
             futures = {
-                pool.submit(_precompute_one, gid, metadata[gid], args.force): gid
+                pool.submit(
+                    _precompute_one, gid, metadata[gid], args.force, fallback_boundaries
+                ): gid
                 for gid in target_ids
             }
             for idx, fut in enumerate(as_completed(futures), 1):

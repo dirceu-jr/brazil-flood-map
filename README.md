@@ -51,30 +51,69 @@ brazil-flood-map/
 └── FUTURE-WORK.md              # Planned improvements & roadmap ideas
 ```
 
-## Cloudflare Setup & Deployment
+## Cloudflare Setup & Initial Deploy
 
 ### 1. Prerequisites
 
-- [uv](https://docs.astral.sh/uv/) (used by Cloudflare's `pywrangler` CLI)
+- [uv](https://docs.astral.sh/uv/) (runs `pywrangler` and ephemeral offline script dependencies — no manual virtualenv needed)
 - Node.js (required by Wrangler under the hood)
 - A Cloudflare account with **R2** enabled
 - ANA API credentials (`Identificador` and `Senha`) from the [ANA API Access Portal](https://www.snirh.gov.br/hidroweb/acesso-api)
 
-### 2. Local Development
+### 2. Fresh / Initial Production Deploy (Clean Clone)
+
+All processed baseline files in `public/data/` (catchment geometries, flood thresholds, WorldPop × HAND population curves, and calibrated GloFAS river-channel coordinates) are **already committed in Git**. Only the precomputed HAND grids (`~100 MB` across 897 files) need to be generated and uploaded to your R2 bucket — **no raw CAMELS-BR download is required**.
+
+```bash
+# 1. Authenticate with Cloudflare
+#    (Optional: edit `name` and `bucket_name` in wrangler.jsonc if using your own names)
+npx wrangler login
+
+# 2. Create the R2 bucket referenced in wrangler.jsonc
+npx wrangler r2 bucket create brazil-flood-map-data
+
+# 3. Initial deploy — creates the Worker, publishes Static Assets, and registers Cron Triggers
+uv run pywrangler deploy
+
+# 4. Attach ANA OAuth credentials as Worker Secrets (must run after initial deploy)
+npx wrangler secret put ANA_IDENTIFICADOR
+npx wrangler secret put ANA_SENHA
+
+# 5. Precompute all 897 HAND terrain grids (~3-4 min, resumable) and upload them to R2
+#    (If cache/hand/*_v2.json already exists locally, pass --upload-only instead of --all --upload-r2)
+uv run --with numpy --with pillow --with requests \
+  python scripts/precompute_hand.py --all --workers 6 --upload-r2 --bucket brazil-flood-map-data
+```
+
+#### What to Expect Right After an Empty Deploy
+Check `GET https://<your-worker>.workers.dev/api/health` to verify each stage:
+- **Immediately after Step 3:** The map loads using the bundled fallback snapshot (`snapshot_source: "assets_seed"`). Basin detail clicks return `503` until Step 5 uploads `cache/hand/*_v2.json` to R2.
+- **After Step 5:** Clicking any of the 897 basins renders its 30 m DEM / HAND flood map and valley cross-section instantly from R2.
+- **Within ≤ 30 minutes (`*/30 * * * *`):** The ANA Cron populates `live/snapshot.json` and `live/overview.json` in R2 (`snapshot_source: "r2"`, `live_stations > 0`).
+- **After `09:05` & `09:10 UTC` (`5 9 * * *` & `10 9 * * *`):** The staggered GloFAS Crons populate `live/forecasts.json` (`forecast_stations ~ 897`) and unlock the nationwide 7-day map playback bar automatically. *(Individual basin detail views fall back to on-demand GloFAS queries until then.)*
+
+> **Workers Free Tier Compatibility:**
+> - **Zero external dependencies:** The Worker uses only the Python standard library (< 50 KB bundle).
+> - **Cron subrequests & triggers:** Uses 3 Cron triggers (Free limit: 5); `ANA_REFRESH_MODE = "telemetric"` stays within the 50-subrequest limit, and GloFAS runs in two ~450-station shards under Open-Meteo's 600 calls/min cap.
+> - **Sub-millisecond HAND reads:** Every basin detail request splices a precomputed JSON straight from R2 without on-demand DEM computation.
+
+### 3. Local Development
 
 ```bash
 # 1. Copy local secrets template and fill in your ANA OAuth credentials
 cp .dev.vars.example .dev.vars
 
-# 2. Run the Python Worker + Static Assets locally (with Cron test endpoint enabled)
+# 2. Seed a couple of basins into local Wrangler R2 so basin details render locally
+uv run --with numpy --with pillow --with requests \
+  python scripts/precompute_hand.py 58040000 64380000 --upload-r2 --local
+
+# 3. Run the Python Worker + Static Assets locally (with Cron test endpoint enabled)
 uv run pywrangler dev --test-scheduled
 ```
 
-> **Local dev note:** Local Wrangler starts with an empty local R2 store. To view basin details locally, either seed a few basins into local R2 (`python3 scripts/precompute_hand.py 58040000 64380000 --upload-only --local`) or connect to your remote R2 bucket.
-
 Open [http://localhost:8787](http://localhost:8787) in your browser.
 
-To trigger the Cron jobs locally while `pywrangler dev --test-scheduled` is running:
+To trigger the Cron jobs manually while `pywrangler dev --test-scheduled` is running:
 
 ```bash
 # ANA live telemetry refresh (every 30 min)
@@ -85,65 +124,46 @@ curl "http://localhost:8787/cdn-cgi/local/scheduled?cron=5+9+*+*+*"
 curl "http://localhost:8787/cdn-cgi/local/scheduled?cron=10+9+*+*+*"
 ```
 
-### 3. Provision R2 Bucket, Secrets & Deploy
-
-```bash
-# 1. Create the R2 bucket referenced in wrangler.jsonc
-npx wrangler r2 bucket create brazil-flood-map-data
-
-# 2. Configure ANA OAuth credentials as Worker Secrets (never committed to git)
-npx wrangler secret put ANA_IDENTIFICADOR
-npx wrangler secret put ANA_SENHA
-
-# 3. Upload precomputed HAND JSON packages to your R2 bucket
-python3 scripts/precompute_hand.py --upload-only --bucket brazil-flood-map-data
-
-# 4. Deploy Worker + Static Assets + Cron Trigger
-uv run pywrangler deploy
-```
-
-> **Workers Free Tier Compatibility:**
-> - **Zero external dependencies:** The Worker uses only the Python standard library (< 50 KB bundle).
-> - **Cron subrequests:** `ANA_REFRESH_MODE = "telemetric"` stays within the 50-subrequest Free tier limit.
-> - **Sub-millisecond HAND reads:** Every basin detail request reads a precomputed JSON straight from R2 without on-demand DEM computation.
-
 ## API Endpoints (Read-Only)
 
 All manual refresh and token-configuration endpoints have been removed; live ANA updates happen exclusively in the scheduled Cron handler.
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
-| `GET` | `/api/health` | Service status, catchment count, live station count, and snapshot source (`r2` / `assets_seed`) |
+| `GET` | `/api/health` | Service status, catchment count, live station count, forecast count, and snapshot source (`r2` / `assets_seed`) |
 | `GET` | `/api/overview` | Pre-built overview of all 897 catchments sorted by live flood severity (written by Cron to R2) |
 | `GET` | `/data/catchments_simplified.geojson` | Simplified 897-catchment GeoJSON served directly from Cloudflare Static Assets |
-| `GET` | `/api/catchment/{gauge_id}/detail` | Catchment metadata, live 48 h telemetry, and precomputed R2 DEM/HAND package |
+| `GET` | `/api/catchment/{gauge_id}/detail` | Catchment metadata, live 48 h telemetry, 7-day forecast, and precomputed R2 DEM/HAND package |
 
-## Offline Data Pipelines & HAND Precomputation
+## Full Offline Data Rebuild (Optional)
 
-### Precompute All 897 HAND Grids & Exact Population Curves (Recommended)
-
-Precomputing HAND grids offline gives **instant basin loading** from Cloudflare R2 (zero on-demand DEM computation in the Worker) and replaces the uniform-density fallback with exact pixel-level **WorldPop 2025 × HAND** population curves (`pop_by_hand`) for all 897 catchments:
+You only need this workflow if you want to regenerate `public/data/` from raw upstream datasets (CAMELS-BR v1.2 + WorldPop 2025 GeoTIFF placed in `./input-data/`) or recalibrate GloFAS grid snapping:
 
 ```bash
-# 1. Precompute compact HAND JSON packages for all 897 basins into cache/hand/
-#    (resumable: skips already-computed basins; use --live-only for live stations only)
-python3 scripts/precompute_hand.py --all --workers 6
+# 1. First pass: extract crisp cache/boundaries/*.json & baseline metadata from CAMELS-BR v1.2
+uv run --with geopandas --with pandas --with shapely --with numpy --with pillow \
+  python scripts/prepare_data.py
 
-# 2. Rebuild public/data/catchments_metadata.json (computes exact WorldPop x HAND
-#    population curves for every basin present in cache/hand/)
-#    Requires raw CAMELS-BR v1.2 + WorldPop 2025 1 km GeoTIFF in ./input-data/
-python3 scripts/prepare_data.py
+# 2. Precompute all 897 HAND grids into cache/hand/ using crisp boundaries (~3-4 min, resumable)
+uv run --with numpy --with pillow --with requests \
+  python scripts/precompute_hand.py --all --workers 6
 
-# 3. Upload all precomputed HAND JSON packages to your Cloudflare R2 bucket
-python3 scripts/precompute_hand.py --upload-only --bucket brazil-flood-map-data
+# 3. Second pass: intersect cache/hand/*_v2.json with WorldPop 2025 to populate exact pop_by_hand curves
+uv run --with geopandas --with pandas --with shapely --with numpy --with pillow \
+  python scripts/prepare_data.py
 
-# 4. Redeploy so the updated catchments_metadata.json is published to Static Assets
+# 4. (Optional) Recalibrate 0.05° GloFAS river-channel coordinates (~10 min, pure stdlib)
+python3 scripts/calibrate_glofas.py
+
+# 5. Upload precomputed HAND JSON packages to R2 and deploy updated Static Assets
+uv run --with numpy --with pillow --with requests \
+  python scripts/precompute_hand.py --upload-only --bucket brazil-flood-map-data
 uv run pywrangler deploy
 ```
 
-> **Optional local snapshot seed:** To refresh the static fallback seed (`public/data/live_snapshot.json`) locally:
+> **Optional static seed refresh:** To update the committed fallback seed (`public/data/live_snapshot.json`) locally:
 > ```bash
-> python3 scripts/fetch_ana_live.py --mode=telemetric
+> uv run --with aiohttp python scripts/fetch_ana_live.py --mode=telemetric
 > ```
 
 ## Methodology & Caveats
