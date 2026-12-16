@@ -163,6 +163,7 @@ async function handlePopState() {
   stopForecastPlayback();
   const fcLen = (STATE.overview.forecast_dates || []).length;
   STATE.forecastDayOffset = day > 0 && fcLen > 0 ? Math.min(day, fcLen) : 0;
+  updateHeaderKPIs();
   renderPlaybackBar();
   renderBasinList();
   renderOverviewLayers();
@@ -545,15 +546,41 @@ function startAutoRefreshLoop() {
 function updateHeaderKPIs() {
   const ov = STATE.overview;
   if (!ov) return;
-  const counts = ov.severity_counts || {};
-  const floodTotal = (counts.severe || 0) + (counts.flood || 0);
-  const fcFloodTotal = (ov.catchments || []).filter(
+  const catchments = ov.catchments || [];
+  const isForecastDay = STATE.forecastDayOffset > 0;
+
+  let floodTotal = 0;
+  let attentionTotal = 0;
+  let activeTotal = 0;
+  if (isForecastDay) {
+    for (const c of catchments) {
+      const sev = getDisplaySeverity(c);
+      if (sev === "offline") continue;
+      activeTotal += 1;
+      if (sev === "flood" || sev === "severe") {
+        floodTotal += 1;
+      } else if (sev === "attention") {
+        attentionTotal += 1;
+      }
+    }
+  } else {
+    const counts = ov.severity_counts || {};
+    floodTotal = (counts.severe || 0) + (counts.flood || 0);
+    attentionTotal = counts.attention || 0;
+    activeTotal = ov.live_telemetric_count || 0;
+  }
+
+  const fcFloodTotal = catchments.filter(
     (c) => c.forecast_severity === "flood" || c.forecast_severity === "severe"
   ).length;
   document.getElementById("kpi-flood-count").textContent = String(floodTotal);
   document.getElementById("kpi-forecast-count").textContent = String(fcFloodTotal);
-  document.getElementById("kpi-attention-count").textContent = String(counts.attention || 0);
-  document.getElementById("kpi-live-count").textContent = String(ov.live_telemetric_count || 0);
+  document.getElementById("kpi-attention-count").textContent = String(attentionTotal);
+  document.getElementById("kpi-live-count").textContent = String(activeTotal);
+  const liveLbl = document.getElementById("kpi-live-label");
+  if (liveLbl) {
+    liveLbl.textContent = t(isForecastDay ? "kpi.forecasted" : "kpi.live");
+  }
   document.getElementById("kpi-total-count").textContent = String(ov.total_catchments || 897);
 
   updateSnapshotFreshness();
@@ -623,6 +650,7 @@ function setForecastDayOffset(offset, { syncUrl = true } = {}) {
     return;
   }
   STATE.forecastDayOffset = clamped;
+  updateHeaderKPIs();
   renderPlaybackBar();
   renderOverviewLayers();
   renderBasinList();

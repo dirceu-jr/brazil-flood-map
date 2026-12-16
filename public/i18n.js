@@ -13,6 +13,7 @@ const TRANSLATIONS = {
     "kpi.forecast": "Previsão 7d",
     "kpi.attention": "Vazão Alta",
     "kpi.live": "Ao Vivo",
+    "kpi.forecasted": "Previstas",
     "kpi.all": "Todas",
 
     "topbar.loadingSnapshot": "Carregando dados da ANA…",
@@ -196,6 +197,7 @@ const TRANSLATIONS = {
     "kpi.forecast": "7d Forecast",
     "kpi.attention": "High Flow",
     "kpi.live": "Live Gauges",
+    "kpi.forecasted": "Forecasted",
     "kpi.all": "All Basins",
 
     "topbar.loadingSnapshot": "Loading ANA snapshot…",
